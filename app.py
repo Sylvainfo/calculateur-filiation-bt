@@ -252,12 +252,6 @@ def _lister_pages_disponibles(regles: List[dict]) -> List[str]:
 
 def _afficher_pdf_integre(pdf_path: Path, hauteur: int = 720) -> None:
     pdf_bytes = pdf_path.read_bytes()
-    b64 = base64.b64encode(pdf_bytes).decode("utf-8")
-    html = (
-        f'<iframe src="data:application/pdf;base64,{b64}" '
-        f'width="100%" height="{hauteur}" style="border: 1px solid #444; border-radius: 6px;"></iframe>'
-    )
-    st.markdown(html, unsafe_allow_html=True)
     st.download_button(
         label=f"Télécharger / ouvrir {pdf_path.name}",
         data=pdf_bytes,
@@ -265,6 +259,26 @@ def _afficher_pdf_integre(pdf_path: Path, hauteur: int = 720) -> None:
         mime="application/pdf",
         key=f"dl_{pdf_path.name}",
     )
+    try:
+        import fitz
+
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        mat = fitz.Matrix(2.0, 2.0)
+        for i, page in enumerate(doc):
+            pix = page.get_pixmap(matrix=mat, alpha=False)
+            st.image(
+                pix.tobytes("png"),
+                caption=f"{pdf_path.name} — Page {i + 1}/{len(doc)}",
+                use_container_width=True,
+            )
+        doc.close()
+    except Exception:
+        b64 = base64.b64encode(pdf_bytes).decode("utf-8")
+        html = (
+            f'<iframe src="data:application/pdf;base64,{b64}" '
+            f'width="100%" height="{hauteur}" style="border: 1px solid #444; border-radius: 6px;"></iframe>'
+        )
+        st.markdown(html, unsafe_allow_html=True)
 
 
 @st.cache_data(show_spinner=False)
