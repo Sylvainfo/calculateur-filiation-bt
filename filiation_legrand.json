@@ -1,0 +1,82 @@
+[
+  {
+    "fabricant": "Legrand",
+    "norme": "NF IEC 60947-2",
+    "tension": "400/415 V",
+    "reseau": "Triphasé (+N)",
+    "amont": {
+      "gamme": "DX³ 6000",
+      "pdu_ka": 10,
+      "courbes": ["B", "C", "D"],
+      "calibres": "10 à 63 A"
+    },
+    "aval": {
+      "gamme": "DX³ 4500",
+      "pdu_ka": 6,
+      "courbes": ["C"],
+      "calibre": "≤ 20 A"
+    },
+    "icu_filiation_ka": 10,
+    "page_catalogue": "cm212600_120-121"
+  },
+  {
+    "fabricant": "Legrand",
+    "norme": "NF IEC 60947-2",
+    "tension": "400/415 V",
+    "reseau": "Triphasé (+N)",
+    "amont": {
+      "gamme": "DX³ 6000",
+      "pdu_ka": 10,
+      "courbes": ["B", "C", "D"],
+      "calibres": "10 à 63 A"
+    },
+    "aval": {
+      "gamme": "DX³ 4500",
+      "pdu_ka": 6,
+      "courbes": ["C"],
+      "calibre": "25 A"
+    },
+    "icu_filiation_ka": 10,
+    "page_catalogue": "cm212600_120-121"
+  },
+  {
+    "fabricant": "Legrand",
+    "norme": "NF IEC 60947-2",
+    "tension": "400/415 V",
+    "reseau": "Triphasé (+N)",
+    "amont": {
+      "gamme": "DX³ 6000",
+      "pdu_ka": 10,
+      "courbes": ["B", "C", "D"],
+      "calibres": "10 à 63 A"
+    },
+    "aval": {
+      "gamme": "DX³ 4500",
+      "pdu_ka": 6,
+      "courbes": ["C"],
+      "calibre": "32 A"
+    },
+    "icu_filiation_ka": 10,
+    "page_catalogue": "cm212600_120-121"
+  },
+  {
+    "fabricant": "Legrand",
+    "norme": "NF IEC 60947-2",
+    "tension": "400/415 V",
+    "reseau": "Triphasé (+N)",
+    "amont": {
+      "gamme": "DX³ 6000",
+      "pdu_ka": 10,
+      "courbes": ["B", "C", "D"],
+      "calibres": "10 à 63 A"
+    },
+    "aval": {
+      "gamme": "DX³ 4500",
+      "pdu_ka": 6,
+      "courbes": ["C"],
+      "calibre": "40 A"
+    },
+    "icu_filiation_ka": 10,
+    "page_catalogue": "cm212600_120-121"
+  }
+]
