@@ -506,6 +506,10 @@ def _appliquer_theme_dark_tech():
         .spec-row:last-child { border-bottom: none; }
         .spec-k { color: #94A3B8; }
         .spec-v { color: #F8FAFC; font-weight: 600; text-align: right; }
+
+        .block-container {
+            padding-top: 3.5rem !important;
+        }
         </style>
         """,
         unsafe_allow_html=True,
