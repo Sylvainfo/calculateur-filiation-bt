@@ -532,13 +532,31 @@ def main() -> None:
             if decl_am is None or _norm_decl_amont(r.get("amont", {}).get("declencheur")) == decl_am
         ]
 
+        courbe_am = None
+        courbes_am = sorted(
+            {
+                str(r.get("amont", {}).get("courbe")).strip()
+                for r in pool_am_3
+                if r.get("amont", {}).get("courbe")
+            },
+            key=_cle_tri_naturel,
+        )
+        if courbes_am:
+            courbe_am = _selectbox_optionnel("Courbe amont", courbes_am, key="am_courbe")
+
+        pool_am_3b = [
+            r
+            for r in pool_am_3
+            if courbe_am is None or str(r.get("amont", {}).get("courbe")).strip() == courbe_am
+        ]
+
         calibre_am = None
         calibres_am = []
         if gamme_am is not None and (decl_am is not None or len(decl_am_opts) < 2):
             calibres_am = sorted(
                 {
                     _fmt_calibre_amont(r.get("amont", {}))
-                    for r in pool_am_3
+                    for r in pool_am_3b
                     if r.get("amont", {}).get("calibre_label") or r.get("amont", {}).get("calibre_a") is not None
                 },
                 key=_cle_tri_tranche,
@@ -551,7 +569,7 @@ def main() -> None:
 
         pool_am_4 = [
             r
-            for r in pool_am_3
+            for r in pool_am_3b
             if calibre_am is None or _fmt_calibre_amont(r.get("amont", {})) == calibre_am
         ]
 
@@ -579,21 +597,6 @@ def main() -> None:
             or _norm_ir_label(r.get("amont", {}).get("reglage_ir_label") or _fmt_calibre_a(r.get("amont", {}).get("reglage_ir_a")))
             == reglage_ir
         ]
-        courbes_am = sorted(
-            {
-                str(r.get("amont", {}).get("courbe")).strip()
-                for r in pool_am_5
-                if r.get("amont", {}).get("courbe")
-            },
-            key=_cle_tri_naturel,
-        )
-        if courbes_am:
-            courbe_am = _selectbox_optionnel("Courbe amont", courbes_am, key="am_courbe")
-            pool_am_5 = [
-                r
-                for r in pool_am_5
-                if courbe_am is None or str(r.get("amont", {}).get("courbe")).strip() == courbe_am
-            ]
         st.caption(f"Pouvoir de coupure natif amont (Icu) : **{_resume_icu_pool(pool_am_5, 'amont', 'icu_ka')}**")
         if gamme_am in ("DPX³ 160", "DPX³ 250"):
             st.caption("Déclencheur : **différentiel ou non différentiel**")
@@ -702,6 +705,8 @@ def main() -> None:
         if perf_am is not None and am.get("perf") != perf_am:
             continue
         if decl_am is not None and _norm_decl_amont(am.get("declencheur")) != decl_am:
+            continue
+        if courbe_am is not None and str(am.get("courbe") or "").strip() != courbe_am:
             continue
         if calibre_am is not None and _fmt_calibre_amont(am) != calibre_am:
             continue
@@ -821,7 +826,7 @@ def main() -> None:
         width="stretch",
         hide_index=True,
         column_config={
-            "Amont": st.column_config.TextColumn("Amont", width="large"),
+            "Amont": st.column_config.TextColumn("Amont", width="medium"),
         },
     )
 
