@@ -840,6 +840,351 @@ def _resume_icu_pool(pool: List[dict], bloc: str, cle: str) -> str:
     return " / ".join(_fmt_ka(v) for v in valeurs)
 
 
+def _extraire_champs_bloc(r: dict, bloc: str) -> dict:
+    d = r.get(bloc, {}) if isinstance(r, dict) else {}
+    gamme = _norm_gamme(d.get("gamme")) or ""
+    perf = str(d.get("perf") or "").strip()
+    decl = _norm_decl_amont(d.get("declencheur")) or str(d.get("declencheur") or "").strip()
+    courbe = str(d.get("courbe") or "").strip()
+    if bloc == "amont":
+        cal = _fmt_calibre_amont(d)
+        cal = "" if cal == "—" else cal
+    else:
+        cal = str(d.get("calibre_label") or (_fmt_calibre_a(d.get("calibre_a")) if d.get("calibre_a") is not None else "")).strip()
+        cal = "" if cal == "—" else cal
+    ir = _norm_ir_label(d.get("reglage_ir_label") or _fmt_calibre_a(d.get("reglage_ir_a"))) if (
+        d.get("reglage_ir_label") or d.get("reglage_ir_a") is not None
+    ) else ""
+    return {
+        "gamme": gamme,
+        "perf": perf,
+        "declencheur": decl,
+        "courbe": courbe,
+        "calibre": cal,
+        "ir": ir,
+    }
+
+
+def _selectionner_appareil_cascade(items: list, titre: str, prefix: str):
+    """Sélecteur en cascade (Gamme -> Perf -> Déclencheur -> Courbe -> Calibre -> Ir) si >= 2 choix."""
+    st.markdown(f"**{titre}**")
+    gammes = sorted({it["gamme"] for it in items if it["gamme"]}, key=_cle_tri_naturel)
+    gamme = _selectbox_optionnel("Gamme", gammes, key=f"{prefix}_gamme")
+    if not gamme:
+        return None
+
+    pool = [it for it in items if it["gamme"] == gamme]
+    criteres = {"gamme": gamme}
+
+    perfs = sorted({it["perf"] for it in pool if it["perf"]}, key=_cle_tri_naturel)
+    if len(perfs) >= 2:
+        perf = _selectbox_optionnel("Niveau de coupure", perfs, key=f"{prefix}_perf")
+        if perf:
+            criteres["perf"] = perf
+            pool = [it for it in pool if it["perf"] == perf]
+
+    decls = sorted({it["declencheur"] for it in pool if it["declencheur"]}, key=_cle_tri_naturel)
+    if len(decls) >= 2:
+        decl = _selectbox_optionnel("Déclencheur", decls, key=f"{prefix}_decl")
+        if decl:
+            criteres["declencheur"] = decl
+            pool = [it for it in pool if it["declencheur"] == decl]
+
+    courbes = sorted({it["courbe"] for it in pool if it["courbe"]}, key=_cle_tri_naturel)
+    if len(courbes) >= 2:
+        courbe = _selectbox_optionnel("Courbe", courbes, key=f"{prefix}_courbe")
+        if courbe:
+            criteres["courbe"] = courbe
+            pool = [it for it in pool if it["courbe"] == courbe]
+
+    calibres = sorted({it["calibre"] for it in pool if it["calibre"]}, key=_cle_tri_tranche)
+    if len(calibres) >= 2:
+        cal = _selectbox_optionnel("Calibre (In)", calibres, key=f"{prefix}_calibre")
+        if cal:
+            criteres["calibre"] = cal
+            pool = [it for it in pool if it["calibre"] == cal]
+
+    irs = sorted({it["ir"] for it in pool if it["ir"]}, key=_cle_tri_tranche)
+    if len(irs) >= 2:
+        ir = _selectbox_optionnel("Réglage (Ir)", irs, key=f"{prefix}_ir")
+        if ir:
+            criteres["ir"] = ir
+
+    return criteres
+
+
+def _bloc_correspond(champs: dict, criteres: dict) -> bool:
+    for k, v in criteres.items():
+        if not v:
+            continue
+        val_regle = (champs.get(k) or "").strip()
+        if k in ("declencheur", "courbe", "calibre", "ir") and val_regle.lower() in ("tous", "toutes", ""):
+            continue
+        if val_regle != v:
+            return False
+    return True
+
+
+def _pdc_num(r: dict):
+    val = r.get("pdc_filiation_ka") if isinstance(r, dict) else None
+    if val is None:
+        return None
+    try:
+        return float(str(val).replace(",", ".").strip())
+    except ValueError:
+        return None
+
+
+def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, ik3_ka=None) -> None:
+    """Évalue indépendamment les paires 1->2 (Ue 1-2), 2->3 et 1->3 (Ue 3) avec affichage structuré."""
+    st.subheader("Vérification par paire (3 niveaux : 1 → 2 → 3)")
+
+    if not regles_marque:
+        st.warning("Aucune règle disponible pour ce fabricant.")
+        return
+
+    tensions_dispo = []
+    for r in regles_marque:
+        t_lbl = _norm_ue_label(r.get("tension_label"))
+        if t_lbl and t_lbl not in tensions_dispo:
+            tensions_dispo.append(t_lbl)
+    tensions_triees = _sort_ue_options(tensions_dispo)
+
+    tension_1 = tension_defaut
+    regles_1 = [r for r in regles_marque if _norm_ue_label(r.get("tension_label")) == tension_1]
+    idx_def = tensions_triees.index(tension_defaut) if tension_defaut in tensions_triees else 0
+
+    c1, c2, c3 = st.columns(3, gap="medium")
+    with c1:
+        st.selectbox(
+            "Tension Ue (Disjoncteur 1)",
+            options=[tension_1],
+            index=0,
+            format_func=_fmt_ue_affichage,
+            disabled=True,
+            key="n3_ue_d1",
+        )
+    with c2:
+        tension_2 = st.selectbox(
+            "Tension Ue (Disjoncteur 2)",
+            options=tensions_triees,
+            index=idx_def,
+            format_func=_fmt_ue_affichage,
+            key="n3_ue_d2",
+        )
+    with c3:
+        tension_3 = st.selectbox(
+            "Tension Ue (Disjoncteur 3)",
+            options=tensions_triees,
+            index=idx_def,
+            format_func=_fmt_ue_affichage,
+            key="n3_ue_d3",
+        )
+
+    regles_2 = [r for r in regles_marque if _norm_ue_label(r.get("tension_label")) == tension_2]
+    regles_3 = [r for r in regles_marque if _norm_ue_label(r.get("tension_label")) == tension_3]
+
+    items_d1 = [_extraire_champs_bloc(r, "amont") for r in regles_1]
+    items_d2 = [_extraire_champs_bloc(r, "aval") for r in regles_2] + [_extraire_champs_bloc(r, "amont") for r in regles_2]
+    items_d3 = [_extraire_champs_bloc(r, "aval") for r in regles_3]
+
+    with c1:
+        crit_d1 = _selectionner_appareil_cascade(items_d1, "1. Disjoncteur Amont", "n3_d1")
+    with c2:
+        crit_d2 = _selectionner_appareil_cascade(items_d2, "2. Disjoncteur Intermédiaire", "n3_d2")
+    with c3:
+        crit_d3 = _selectionner_appareil_cascade(items_d3, "3. Disjoncteur Aval", "n3_d3")
+
+    def _evaluer_paire(nom_paire: str, pool_regles: list, ue_label: str, crit_am, crit_av):
+        ue_aff = _fmt_ue_affichage(ue_label)
+        if not crit_am or not crit_av:
+            return {"paire": nom_paire, "ue": ue_aff, "incomplet": True}
+        matches = [
+            r for r in pool_regles
+            if _bloc_correspond(_extraire_champs_bloc(r, "amont"), crit_am)
+            and _bloc_correspond(_extraire_champs_bloc(r, "aval"), crit_av)
+        ]
+        if not matches:
+            return {"paire": nom_paire, "ue": ue_aff, "incomplet": False, "trouve": False}
+
+        pdcs = [v for v in (_pdc_num(m) for m in matches) if v is not None]
+        pdc_min = min(pdcs) if pdcs else None
+        pdc_max = max(pdcs) if pdcs else None
+        pages = sorted({str(m.get("page") or m.get("page_code") or "").strip() for m in matches if m.get("page") or m.get("page_code")})
+        page_txt = ", ".join(pages) if pages else ""
+
+        ok_ik3 = None
+        if ik3_ka is not None and pdc_min is not None:
+            ok_ik3 = pdc_min >= float(ik3_ka)
+
+        return {
+            "paire": nom_paire,
+            "ue": ue_aff,
+            "incomplet": False,
+            "trouve": True,
+            "nb": len(matches),
+            "pdc_min": pdc_min,
+            "pdc_max": pdc_max,
+            "ok_ik3": ok_ik3,
+            "page": page_txt,
+        }
+
+    def _icu_natif_info(pool_regles: list, blocs: tuple, criteres: dict):
+        if not criteres:
+            return None, "—"
+        vals = []
+        for r in pool_regles:
+            for b in blocs:
+                if _bloc_correspond(_extraire_champs_bloc(r, b), criteres):
+                    v = r.get(b, {}).get("icu_ka")
+                    if v is not None:
+                        try:
+                            vals.append(float(str(v).replace(",", ".").strip()))
+                        except ValueError:
+                            pass
+        vals_uniq = sorted(set(vals))
+        if not vals_uniq:
+            return None, "—"
+        txt = " / ".join(f"{v:g} kA" for v in vals_uniq)
+        return min(vals_uniq), txt
+
+    def _render_card(titre: str, sous_titre: str, valeur: str, detail: str, statut: str = "neutre"):
+        palette = {
+            "ok": ("#10b981", "rgba(16, 185, 129, 0.10)", "#34d399"),
+            "ko": ("#ef4444", "rgba(239, 68, 68, 0.12)", "#f87171"),
+            "warn": ("#f59e0b", "rgba(245, 158, 11, 0.10)", "#fbbf24"),
+            "neutre": ("#334155", "rgba(30, 41, 59, 0.65)", "#94a3b8"),
+        }
+        bord, fond, accent = palette.get(statut, palette["neutre"])
+        st.markdown(
+            f"""
+            <div style="
+                border: 1px solid {bord};
+                border-left: 4px solid {bord};
+                background: {fond};
+                border-radius: 10px;
+                padding: 14px 16px;
+                min-height: 118px;
+                display: flex;
+                flex-direction: column;
+                justify-content: space-between;
+            ">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <span style="font-weight:700; font-size:0.95rem; color:#f1f5f9;">{titre}</span>
+                    <span style="font-size:0.75rem; color:{accent}; font-weight:600;">{sous_titre}</span>
+                </div>
+                <div style="font-size:1.35rem; font-weight:800; color:#ffffff; margin:6px 0 4px 0;">
+                    {valeur}
+                </div>
+                <div style="font-size:0.82rem; color:#cbd5e1; line-height:1.35;">
+                    {detail}
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    paires = [
+        _evaluer_paire("Paire 1 → 2", regles_2, tension_2, crit_d1, crit_d2),
+        _evaluer_paire("Paire 2 → 3", regles_3, tension_3, crit_d2, crit_d3),
+        _evaluer_paire("Paire 1 → 3", regles_3, tension_3, crit_d1, crit_d3),
+    ]
+
+    # === BLOC 1 : BILAN PAR NIVEAU (ALIGNÉ) ===
+    st.markdown("---")
+    st.markdown("#### Bilan par niveau (PdC retenu)")
+    b1, b2, b3 = st.columns(3, gap="medium")
+
+    # Niveau 1
+    with b1:
+        icu1_min, icu1_txt = _icu_natif_info(regles_1, ("amont",), crit_d1)
+        if not crit_d1:
+            _render_card("Niveau 1 (Amont)", _fmt_ue_affichage(tension_1), "—", "Sélectionnez une gamme", "neutre")
+        else:
+            st1 = "neutre"
+            det1 = "Icu natif (sans filiation amont)"
+            if ik3_ka is not None and icu1_min is not None:
+                ok1 = icu1_min >= float(ik3_ka)
+                st1 = "ok" if ok1 else "ko"
+                det1 = f"Icu natif · {'✅ OK' if ok1 else '❌ Insuffisant'} face à Ik3 = {ik3_ka} kA"
+            _render_card("Niveau 1 (Amont)", _fmt_ue_affichage(tension_1), icu1_txt, det1, st1)
+
+    # Niveau 2
+    with b2:
+        icu2_min, icu2_txt = _icu_natif_info(regles_2, ("aval", "amont"), crit_d2)
+        p12 = paires[0]
+        if not crit_d2:
+            _render_card("Niveau 2 (Intermédiaire)", _fmt_ue_affichage(tension_2), "—", "Sélectionnez une gamme", "neutre")
+        elif p12.get("trouve") and p12.get("pdc_min") is not None:
+            p_min, p_max = p12["pdc_min"], p12["pdc_max"]
+            val_txt = f"{p_min:g} kA" if p_min == p_max else f"{p_min:g}–{p_max:g} kA"
+            st2 = "ok" if p12["ok_ik3"] is True else ("ko" if p12["ok_ik3"] is False else "neutre")
+            ik_txt = "" if ik3_ka is None else (f" · {'✅ OK' if p12['ok_ik3'] else '❌ Insuffisant'} (Ik3 {ik3_ka} kA)")
+            nat_txt = f" · Natif : {icu2_txt}" if icu2_txt != "—" else ""
+            _render_card("Niveau 2 (Intermédiaire)", "Filiation 1→2", val_txt, f"PdC renforcé{ik_txt}{nat_txt}", st2)
+        else:
+            st2 = "neutre"
+            det2 = "Icu natif (pas de filiation 1→2)"
+            if ik3_ka is not None and icu2_min is not None:
+                ok2 = icu2_min >= float(ik3_ka)
+                st2 = "ok" if ok2 else "ko"
+                det2 = f"Icu natif · {'✅ OK' if ok2 else '❌ Insuffisant'} face à Ik3 = {ik3_ka} kA"
+            _render_card("Niveau 2 (Intermédiaire)", _fmt_ue_affichage(tension_2), icu2_txt, det2, st2)
+
+    # Niveau 3
+    with b3:
+        icu3_min, icu3_txt = _icu_natif_info(regles_3, ("aval",), crit_d3)
+        candidats = []
+        for label_src, pr in (("2→3", paires[1]), ("1→3", paires[2])):
+            if pr.get("trouve") and pr.get("pdc_min") is not None:
+                candidats.append((pr["pdc_min"], pr["pdc_max"], label_src, pr["ok_ik3"]))
+        if not crit_d3:
+            _render_card("Niveau 3 (Aval)", _fmt_ue_affichage(tension_3), "—", "Sélectionnez une gamme", "neutre")
+        elif candidats:
+            best_min, best_max, best_src, best_ok = max(candidats, key=lambda x: x[0])
+            val_txt = f"{best_min:g} kA" if best_min == best_max else f"{best_min:g}–{best_max:g} kA"
+            st3 = "ok" if best_ok is True else ("ko" if best_ok is False else "neutre")
+            ik_txt = "" if ik3_ka is None else (f" · {'✅ OK' if best_ok else '❌ Insuffisant'} (Ik3 {ik3_ka} kA)")
+            nat_txt = f" · Natif : {icu3_txt}" if icu3_txt != "—" else ""
+            _render_card("Niveau 3 (Aval)", f"Filiation {best_src}", val_txt, f"PdC renforcé{ik_txt}{nat_txt}", st3)
+        else:
+            st3 = "neutre"
+            det3 = "Icu natif (pas de filiation)"
+            if ik3_ka is not None and icu3_min is not None:
+                ok3 = icu3_min >= float(ik3_ka)
+                st3 = "ok" if ok3 else "ko"
+                det3 = f"Icu natif · {'✅ OK' if ok3 else '❌ Insuffisant'} face à Ik3 = {ik3_ka} kA"
+            _render_card("Niveau 3 (Aval)", _fmt_ue_affichage(tension_3), icu3_txt, det3, st3)
+
+    # === BLOC 2 : DÉTAIL DES 3 PAIRES ===
+    st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
+    st.markdown("#### Détail des filiations par paire")
+    cols = st.columns(3, gap="medium")
+    for idx, res in enumerate(paires):
+        with cols[idx]:
+            if res.get("incomplet"):
+                _render_card(res["paire"], res["ue"], "—", "Sélectionnez les gammes pour vérifier.", "neutre")
+            elif not res.get("trouve"):
+                _render_card(res["paire"], res["ue"], "Non répertoriée", "Aucune filiation dans les tableaux.", "warn")
+            else:
+                p_min, p_max = res["pdc_min"], res["pdc_max"]
+                if p_min is None:
+                    pdc_txt = "—"
+                elif p_min == p_max:
+                    pdc_txt = f"{p_min:g} kA"
+                else:
+                    pdc_txt = f"{p_min:g} à {p_max:g} kA"
+
+                page_part = f" · Page {res['page']}" if res.get("page") else ""
+                if ik3_ka is None:
+                    _render_card(res["paire"], res["ue"], pdc_txt, f"Ik3 non renseigné{page_part}", "neutre")
+                elif res["ok_ik3"]:
+                    marge = p_min - float(ik3_ka)
+                    _render_card(res["paire"], f"{res['ue']} · OK", pdc_txt, f"≥ {ik3_ka} kA (marge +{marge:g} kA){page_part}", "ok")
+                else:
+                    ecart = float(ik3_ka) - p_min
+                    _render_card(res["paire"], f"{res['ue']} · HORS PDC", pdc_txt, f"< {ik3_ka} kA (manque {ecart:g} kA){page_part}", "ko")
+
 def main() -> None:
     regles = charger_regles()
 
@@ -875,19 +1220,47 @@ def main() -> None:
                 if t_lbl and t_lbl not in tensions_dispo:
                     tensions_dispo.append(t_lbl)
             _ue_options = [UE_PLACEHOLDER] + _sort_ue_options(tensions_dispo)
+
+            if st.session_state.get("_last_marque_par_defaut") != marque_choisie:
+                st.session_state["_last_marque_par_defaut"] = marque_choisie
+                m_low = str(marque_choisie).casefold()
+                cibles_ue = (
+                    ["380-415 V", "380-415", "≤ 380-415 V CA", "380-415 V CA"]
+                    if "schneider" in m_low
+                    else ["400-415 V", "400-415", "400-415 V CA"]
+                    if "legrand" in m_low
+                    else []
+                )
+                ue_choisie_def = next((u for u in cibles_ue if u in _ue_options), None)
+                if ue_choisie_def is None:
+                    mot_cle = "380-415" if "schneider" in m_low else ("400-415" if "legrand" in m_low else "")
+                    if mot_cle:
+                        ue_choisie_def = next((u for u in _ue_options if u != UE_PLACEHOLDER and mot_cle in u), None)
+                if ue_choisie_def:
+                    st.session_state["sel_tension_ue"] = ue_choisie_def
+                elif st.session_state.get("sel_tension_ue") not in _ue_options:
+                    st.session_state["sel_tension_ue"] = UE_PLACEHOLDER
+
+                options_ik3 = [None] + list(range(1, 101))
+                st.session_state["sel_ik3_ka"] = 20 if 20 in options_ik3 else None
+
+            if st.session_state.get("sel_tension_ue") not in _ue_options:
+                st.session_state["sel_tension_ue"] = UE_PLACEHOLDER
+
             tension_choisie = st.selectbox(
                 "Tension assignée d'emploi (Ue) *",
                 options=_ue_options,
-                index=0,
                 format_func=lambda v: v if v == UE_PLACEHOLDER else _fmt_ue_affichage(v),
                 key='sel_tension_ue',
             )
 
             options_ik3 = [None] + list(range(1, 101))
+            if st.session_state.get("sel_ik3_ka") not in options_ik3:
+                st.session_state["sel_ik3_ka"] = None
+
             ik3_ka = st.selectbox(
                 "Ik3 présumé (kA)",
                 options=options_ik3,
-                index=0,
                 format_func=lambda v: "Choisir Ik3..." if v is None else f"{v} kA",
                 help="Sélectionnez Ik3 de 1 kA en 1 kA.",
                 key="sel_ik3_ka",
@@ -914,6 +1287,17 @@ def main() -> None:
     regles_filtrees_base = [
         r for r in regles_marque if tension_choisie is None or _norm_ue_label(_norm_ue_label(r.get("tension_label"))) == tension_choisie
     ]
+
+    with st.sidebar:
+        mode_3_niveaux = st.checkbox(
+            "Vérification 3 niveaux (Bêta)",
+            value=False,
+            key="chk_mode_3_niveaux",
+        )
+
+    if mode_3_niveaux:
+        _executer_verification_3_niveaux(regles_marque, tension_defaut=tension_choisie, ik3_ka=ik3_ka)
+        return
 
     # === FILTRES AMONT & AVAL DANS LA BARRE LATÉRALE ===
     with st.sidebar:
@@ -1222,7 +1606,14 @@ def main() -> None:
                     "Icu amont (kA)": _fmt_num(am.get("icu_ka")),
                     "In amont": _fmt_calibre_amont(am),
                     "Ir / Réglage": _norm_ir_label(am.get("reglage_ir_label") or _fmt_calibre_a(am.get("reglage_ir_a"))),
-                    "Gamme aval": f"{av.get('gamme', '—')} ({av['declencheur']})" if av.get("declencheur") else av.get("gamme", "—"),
+                    "Gamme aval": (
+                        (
+                            f"{av.get('gamme', '—')} {av.get('perf')}"
+                            if av.get("perf") and not str(av.get("gamme", "")).endswith(str(av.get("perf")))
+                            else av.get("gamme", "—")
+                        )
+                        + (f" ({av['declencheur']})" if av.get("declencheur") and str(av.get("declencheur")).lower() not in ("tous", "toutes") else "")
+                    ),
                     "Calibre aval": av.get("tranche_label", "—"),
                     "Icu natif aval (kA)": _fmt_num(av.get("icu_natif_ka")),
                     "PdC filiation (kA)": _fmt_num(pdc_fil),

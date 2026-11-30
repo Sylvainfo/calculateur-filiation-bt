@@ -1,9 +1,10 @@
 .venv/
+venv/
 __pycache__/
-*.pyc
-.DS_Store
 *.py[cod]
-Catalogue Schneider/
-verrous/
-*.bak_*
+*.egg-info/
+.DS_Store
 backups/
+*.bak
+.streamlit/secrets.toml
+Catalogue Schneider/
