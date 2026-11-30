@@ -502,7 +502,7 @@ def main() -> None:
         st.subheader("1. Disjoncteur Amont")
 
         gammes_am = sorted({_norm_gamme(r.get("amont", {}).get("gamme")) for r in regles_filtrees_base if _norm_gamme(r.get("amont", {}).get("gamme"))}, key=_cle_tri_naturel)
-        gamme_am = _selectbox_optionnel("Gamme amont", gammes_am, key="am_gamme")
+        gamme_am = _selectbox_optionnel("Gamme", gammes_am, key="am_gamme")
         pool_am_1 = [
             r for r in regles_filtrees_base if gamme_am is None or _norm_gamme(r.get("amont", {}).get("gamme")) == gamme_am
         ]
@@ -512,7 +512,7 @@ def main() -> None:
         if gamme_am is not None:
             perfs_am = sorted({r.get("amont", {}).get("perf") for r in pool_am_1 if r.get("amont", {}).get("perf")}, key=_cle_tri_naturel)
             if len(perfs_am) >= 2:
-                perf_am = _selectbox_optionnel("Niveau de coupure amont", perfs_am, key="am_perf")
+                perf_am = _selectbox_optionnel("Niveau de coupure", perfs_am, key="am_perf")
 
         pool_am_2 = [r for r in pool_am_1 if perf_am is None or r.get("amont", {}).get("perf") == perf_am]
 
@@ -524,7 +524,7 @@ def main() -> None:
                 key=_cle_tri_naturel,
             )
             if len(decl_am_opts) >= 2:
-                decl_am = _selectbox_optionnel("Déclencheur amont", decl_am_opts, key="am_decl")
+                decl_am = _selectbox_optionnel("Déclencheur", decl_am_opts, key="am_decl")
 
         pool_am_3 = [
             r
@@ -542,7 +542,7 @@ def main() -> None:
             key=_cle_tri_naturel,
         )
         if courbes_am:
-            courbe_am = _selectbox_optionnel("Courbe amont", courbes_am, key="am_courbe")
+            courbe_am = _selectbox_optionnel("Courbe", courbes_am, key="am_courbe")
 
         pool_am_3b = [
             r
@@ -564,7 +564,7 @@ def main() -> None:
             calibres_am = [x for x in calibres_am if x and x != "—"]
             if len(calibres_am) >= 2:
                 calibre_am = _selectbox_optionnel(
-                    "Calibre amont (In)", calibres_am, key="am_calibre"
+                    "Calibre (In)", calibres_am, key="am_calibre"
                 )
 
         pool_am_4 = [
@@ -587,7 +587,7 @@ def main() -> None:
             reglages_ir = [x for x in reglages_ir if x]
             if len(reglages_ir) >= 2:
                 reglage_ir = _selectbox_optionnel(
-                    "Réglage / calibre associé amont (Ir)", reglages_ir, key="am_ir"
+                    "Réglage / calibre associé (Ir)", reglages_ir, key="am_ir"
                 )
 
         pool_am_5 = [
@@ -611,7 +611,7 @@ def main() -> None:
             {_gamme_aval_sans_lettre(r) for r in pool_av_amont if _gamme_aval_sans_lettre(r)},
             key=_cle_tri_naturel,
         )
-        gamme_av_base = _selectbox_optionnel("Gamme aval", gammes_av_base, key="av_gamme_base")
+        gamme_av_base = _selectbox_optionnel("Gamme", gammes_av_base, key="av_gamme_base")
 
         pool_av_1 = [
             r for r in pool_av_amont if gamme_av_base is None or _gamme_aval_sans_lettre(r) == gamme_av_base
@@ -630,7 +630,7 @@ def main() -> None:
                     key=_cle_tri_naturel,
                 )
                 courbe_av = (
-                    _selectbox_optionnel("Courbe aval", courbes_av, key="av_courbe")
+                    _selectbox_optionnel("Courbe", courbes_av, key="av_courbe")
                     if courbes_av
                     else None
                 )
@@ -640,7 +640,7 @@ def main() -> None:
                     {r.get("aval", {}).get("perf") for r in pool_av_1 if r.get("aval", {}).get("perf")},
                     key=_cle_tri_naturel,
                 )
-                lettre_av = _selectbox_optionnel("Niveau de coupure aval", lettres_av, key="av_lettre")
+                lettre_av = _selectbox_optionnel("Niveau de coupure", lettres_av, key="av_lettre")
         else:
             lettres_av = []
             lettre_av = None
@@ -655,7 +655,7 @@ def main() -> None:
 
         if lettre_av is not None or courbe_av is not None or (marque_choisie == "Legrand" and gamme_av_base is not None):
             decls_av = sorted(_options_decl_aval_pertinentes(pool_av_1b), key=_cle_tri_naturel)
-            decl_av = _selectbox_optionnel("Déclencheur aval", decls_av, key="av_decl") if decls_av else None
+            decl_av = _selectbox_optionnel("Déclencheur", decls_av, key="av_decl") if decls_av else None
         else:
             decl_av = None
 
@@ -667,7 +667,7 @@ def main() -> None:
                 key=_cle_tri_tranche,
             )
             tranche_av = (
-                _selectbox_optionnel("Calibre / tranche aval", tranches_av, key="av_tranche")
+                _selectbox_optionnel("Calibre / tranche", tranches_av, key="av_tranche")
                 if len(tranches_av) >= 2
                 else None
             )
