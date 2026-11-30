@@ -8,3 +8,4 @@ backups/
 *.bak
 .streamlit/secrets.toml
 Catalogue Schneider/
+verrous/
