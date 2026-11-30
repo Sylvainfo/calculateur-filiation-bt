@@ -10,7 +10,7 @@ UE_PLACEHOLDER = "— Choisir une tension (Ue) —"
 
 # === CARTE VISUELLE FILIATION ===
 def _afficher_carte_filiation_visuelle(resultats, ik3_ka=None):
-    """Affiche un résumé compact en 3 colonnes lorsqu'une combinaison unique matche."""
+    """Affiche le Verdict + Schéma unifilaire vertical (Amont -> Aval) + Fiche technique."""
     if resultats is None:
         return
 
@@ -38,57 +38,104 @@ def _afficher_carte_filiation_visuelle(resultats, ik3_ka=None):
         return None
 
     amont = str(row.get("Amont", "")).strip() or "—"
+    in_am = str(row.get("In amont", "")).strip() or "—"
+    ir_am = str(row.get("Ir / Réglage", "")).strip() or "—"
     icu_am_f = _to_float(row.get("Icu amont (kA)"))
     aval_gamme = str(row.get("Gamme aval", "")).strip() or "—"
-    aval_cal = str(row.get("Calibre aval", "")).strip()
+    aval_cal = str(row.get("Calibre aval", "")).strip() or "—"
     icu_av_f = _to_float(row.get("Icu natif aval (kA)"))
     pdc_f = _to_float(row.get("PdC filiation (kA)"))
-    page = str(row.get("Page", "")).strip()
+    page = str(row.get("Page", "")).strip() or "—"
+    tension_raw = str(row.get("Tension", "")).strip() or "—"
+    tension = _fmt_ue_affichage(tension_raw) if "_fmt_ue_affichage" in globals() else tension_raw
 
-    if ik3_ka is None:
-        for k in ("Statut Ik3", "statut_ik3"):
-            st_val = str(row.get(k, "") or "")
-            if "ik3 =" in st_val.lower():
-                try:
-                    after_eq = st_val.lower().split("ik3 =", 1)[1]
-                    ik3_ka = _to_float(after_eq.split("ka", 1)[0])
-                except Exception:
-                    pass
-
-    aval_label = f"{aval_gamme} ({aval_cal})" if aval_cal and aval_cal != "—" else aval_gamme
     pdc_txt = f"{pdc_f:g} kA" if pdc_f is not None else "—"
-    gain_txt = (
-        f"+{(pdc_f - icu_av_f):g} kA vs natif"
-        if (pdc_f is not None and icu_av_f is not None and pdc_f > icu_av_f)
-        else (f"Icu natif {icu_av_f:g} kA" if icu_av_f is not None else "")
+    gain_val = (pdc_f - icu_av_f) if (pdc_f is not None and icu_av_f is not None and pdc_f > icu_av_f) else None
+    gain_pill = f"Filiation : +{gain_val:g} kA" if gain_val is not None else f"PdC : {pdc_txt}"
+    gain_sub = (
+        f"Gain +{gain_val:g} kA par rapport à l'Icu natif aval ({icu_av_f:g} kA)"
+        if gain_val is not None
+        else (f"Icu natif aval : {icu_av_f:g} kA" if icu_av_f is not None else "Pouvoir de coupure renforcé")
     )
 
-    with st.container(border=True):
-        c_am, c_mid, c_av = st.columns([1.1, 1.3, 1.1])
+    if pdc_f is None or ik3_ka is None:
+        v_cls = "neutral"
+        v_pill = '<span class="verdict-pill neutral">Ik3 non saisi</span>'
+        v_margin = "Sélectionner Ik3 à gauche pour vérifier la conformité"
+    else:
+        ik3_f = float(ik3_ka)
+        delta = pdc_f - ik3_f
+        if delta >= 0:
+            v_cls = "ok"
+            v_pill = '<span class="verdict-pill ok">✓ CONFORME</span>'
+            v_margin = f"Ik3 = {ik3_f:g} kA · marge +{delta:g} kA"
+        else:
+            v_cls = "ko"
+            v_pill = '<span class="verdict-pill ko">✕ NON CONFORME</span>'
+            v_margin = f"Ik3 = {ik3_f:g} kA · dépassement de {abs(delta):g} kA"
 
-        with c_am:
-            st.caption("AMONT")
-            st.markdown(f"**{amont}**")
-            if icu_am_f is not None:
-                st.caption(f"Icu natif : {icu_am_f:g} kA")
+    am_meta_parts = []
+    if in_am != "—":
+        am_meta_parts.append(f"In : {in_am}")
+    if ir_am != "—":
+        am_meta_parts.append(f"Ir : {ir_am}")
+    if icu_am_f is not None:
+        am_meta_parts.append(f"Icu natif : {icu_am_f:g} kA")
+    am_meta = " · ".join(am_meta_parts)
 
-        with c_mid:
-            titre_fil = f"FILIATION · {page}" if page else "FILIATION"
-            st.caption(titre_fil)
-            st.markdown(f"### {pdc_txt}")
-            if gain_txt:
-                st.caption(gain_txt)
-            if pdc_f is not None and ik3_ka is not None:
-                if pdc_f >= float(ik3_ka):
-                    st.badge(f"OK pour Ik3 = {float(ik3_ka):g} kA", color="green")
-                else:
-                    st.badge(f"Hors PdC pour Ik3 = {float(ik3_ka):g} kA", color="red")
+    av_meta_parts = []
+    if aval_cal != "—":
+        av_meta_parts.append(f"Calibre : {aval_cal}")
+    if icu_av_f is not None:
+        av_meta_parts.append(f"Icu natif : {icu_av_f:g} kA")
+    av_meta = " · ".join(av_meta_parts)
 
-        with c_av:
-            st.caption("AVAL")
-            st.markdown(f"**{aval_label}**")
-            if icu_av_f is not None:
-                st.caption(f"Icu natif : {icu_av_f:g} kA")
+    st.markdown(
+        f"""
+        <div class="verdict-banner {v_cls}">
+            <div>
+                <div class="verdict-kicker">Pouvoir de coupure renforcé (Filiation)</div>
+                <div class="verdict-pdc">{pdc_txt}</div>
+                <div class="verdict-sub">{gain_sub}</div>
+            </div>
+            <div class="verdict-right">
+                <div>{v_pill}</div>
+                <div class="verdict-sub" style="margin-top:0.35rem;">{v_margin}</div>
+            </div>
+        </div>
+        <div class="be-grid">
+            <div class="be-panel">
+                <div class="be-panel-title">Schéma unifilaire — Association</div>
+                <div class="v-node">
+                    <div class="v-node-tag">Amont</div>
+                    <div class="v-node-name">{amont}</div>
+                    <div class="v-node-meta">{am_meta}</div>
+                </div>
+                <div class="v-connector">
+                    <div class="v-line"></div>
+                    <div class="v-gain-pill">{gain_pill}</div>
+                    <div class="v-line"></div>
+                    <div class="v-arrow">▼</div>
+                </div>
+                <div class="v-node aval">
+                    <div class="v-node-tag">Aval</div>
+                    <div class="v-node-name">{aval_gamme}</div>
+                    <div class="v-node-meta">{av_meta}</div>
+                </div>
+            </div>
+            <div class="be-panel">
+                <div class="be-panel-title">Fiche technique</div>
+                <div class="spec-row"><span class="spec-k">Tension (Ue)</span><span class="spec-v">{tension}</span></div>
+                <div class="spec-row"><span class="spec-k">Page catalogue</span><span class="spec-v">{page}</span></div>
+                <div class="spec-row"><span class="spec-k">In amont</span><span class="spec-v">{in_am}</span></div>
+                <div class="spec-row"><span class="spec-k">Ir / Réglage</span><span class="spec-v">{ir_am}</span></div>
+                <div class="spec-row"><span class="spec-k">Icu natif amont</span><span class="spec-v">{f"{icu_am_f:g} kA" if icu_am_f is not None else "—"}</span></div>
+                <div class="spec-row"><span class="spec-k">Icu natif aval</span><span class="spec-v">{f"{icu_av_f:g} kA" if icu_av_f is not None else "—"}</span></div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 def _ue_sort_key(label: str):
     txt = str(label or "").strip().lower().replace(",", ".")
@@ -104,8 +151,369 @@ def _sort_ue_options(values):
 
 st.set_page_config(
     page_title="Calculateur de Filiation BT — Pouvoir de Coupure Renforcé",
-    layout="wide",
-)
+    layout="wide", initial_sidebar_state="expanded")
+
+# === DARK_TECH_THEME_START ===
+def _appliquer_theme_dark_tech():
+    st.markdown(
+        """
+        <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+        html, body, [class*="css"] {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .stApp {
+            background: radial-gradient(circle at 60% -15%, #172554 0%, #0B1120 45%, #070B14 100%) !important;
+        }
+
+        section[data-testid="stSidebar"] {
+            background: #0D1424 !important;
+            border-right: 1px solid #1E293B !important;
+        }
+
+        section[data-testid="stSidebar"] > div:first-child {
+            padding-top: 1.1rem !important;
+            padding-left: 1rem !important;
+            padding-right: 1rem !important;
+        }
+
+        .block-container {
+            padding-top: 1.5rem !important;
+            padding-bottom: 3rem !important;
+            max-width: 1520px !important;
+        }
+
+        h1 {
+            text-align: center !important;
+            font-weight: 700 !important;
+            font-size: 1.8rem !important;
+            letter-spacing: -0.025em !important;
+            background: linear-gradient(90deg, #F8FAFC 0%, #94A3B8 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 0.2rem !important;
+        }
+
+        h2, h3 {
+            color: #F1F5F9 !important;
+            font-weight: 600 !important;
+            letter-spacing: -0.015em !important;
+        }
+
+        .cockpit-sec-title {
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: #38BDF8;
+            border-left: 3px solid #38BDF8;
+            padding-left: 0.5rem;
+            margin: 0.95rem 0 0.5rem 0;
+        }
+        .cockpit-sec-title.aval {
+            color: #818CF8;
+            border-left-color: #818CF8;
+        }
+
+        .kpi-card {
+            background: rgba(17, 24, 39, 0.88);
+            border: 1px solid #1F2937;
+            border-top: 3px solid #38BDF8;
+            border-radius: 12px;
+            padding: 0.85rem 1.05rem;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+        }
+        .kpi-card.ok { border-top-color: #10B981; }
+        .kpi-card.ko { border-top-color: #F43F5E; }
+        .kpi-card.neutral { border-top-color: #818CF8; }
+        .kpi-label {
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: #94A3B8;
+            font-weight: 600;
+        }
+        .kpi-val {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: #F8FAFC;
+            margin-top: 0.12rem;
+        }
+        .kpi-sub {
+            font-size: 0.76rem;
+            color: #94A3B8;
+            margin-top: 0.1rem;
+        }
+
+        /* Schéma unifilaire compact */
+        .unif-box {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            gap: 0.85rem;
+            align-items: center;
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid #1E293B;
+            border-radius: 14px;
+            padding: 1rem 1.2rem;
+            margin: 0.65rem 0 1rem 0;
+        }
+        .unif-node {
+            background: rgba(17, 24, 39, 0.95);
+            border: 1px solid #1F2937;
+            border-radius: 10px;
+            padding: 0.75rem 0.9rem;
+        }
+        .unif-link {
+            text-align: center;
+            padding: 0.65rem 1.1rem;
+            border-radius: 12px;
+            background: rgba(56, 189, 248, 0.08);
+            border: 1px solid rgba(56, 189, 248, 0.3);
+            min-width: 175px;
+        }
+        .unif-link.ok {
+            background: rgba(16, 185, 129, 0.1);
+            border-color: rgba(16, 185, 129, 0.4);
+        }
+        .unif-link.ko {
+            background: rgba(244, 63, 94, 0.1);
+            border-color: rgba(244, 63, 94, 0.4);
+        }
+        .unif-tag {
+            font-size: 0.68rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+            color: #64748B;
+        }
+        .unif-title {
+            font-size: 0.96rem;
+            font-weight: 700;
+            color: #F8FAFC;
+            margin-top: 0.2rem;
+        }
+        .unif-pdc {
+            font-size: 1.45rem;
+            font-weight: 800;
+            color: #38BDF8;
+            line-height: 1.15;
+            margin-top: 0.15rem;
+        }
+        .unif-link.ok .unif-pdc { color: #34D399; }
+        .unif-link.ko .unif-pdc { color: #FB7185; }
+        .unif-meta {
+            font-size: 0.75rem;
+            color: #94A3B8;
+            margin-top: 0.2rem;
+        }
+        .unif-badge {
+            display: inline-block;
+            font-size: 0.72rem;
+            font-weight: 600;
+            padding: 0.2rem 0.55rem;
+            border-radius: 999px;
+        }
+        .unif-badge.ok { background: rgba(16, 185, 129, 0.18); color: #6EE7B7; }
+        .unif-badge.ko { background: rgba(244, 63, 94, 0.18); color: #FDA4AF; }
+        .unif-badge.neutral { background: rgba(148, 163, 184, 0.18); color: #CBD5E1; }
+
+        div[data-baseweb="select"] > div {
+            background-color: #0F172A !important;
+            border: 1px solid #1E293B !important;
+            border-radius: 9px !important;
+        }
+        div[data-baseweb="select"] > div:hover {
+            border-color: #38BDF8 !important;
+        }
+
+        label[data-testid="stWidgetLabel"] p {
+            color: #94A3B8 !important;
+            font-size: 0.74rem !important;
+            font-weight: 600 !important;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        div[data-testid="stCaptionContainer"] {
+            background: rgba(56, 189, 248, 0.08);
+            border: 1px solid rgba(56, 189, 248, 0.25);
+            border-radius: 8px;
+            padding: 0.38rem 0.65rem;
+            margin-top: 0.35rem;
+        }
+        div[data-testid="stCaptionContainer"] p {
+            color: #E2E8F0 !important;
+            font-size: 0.8rem !important;
+            margin: 0 !important;
+        }
+
+        hr {
+            border-color: rgba(148, 163, 184, 0.16) !important;
+            margin: 1rem 0 !important;
+        }
+
+        div[data-testid="stDataFrame"] {
+            border: 1px solid #1F2937;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+        }
+
+        /* === VERDICT + UNIFILAIRE VERTICAL (BUREAU D'ÉTUDES) === */
+        .verdict-banner {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid #1E293B;
+            border-left: 4px solid #38BDF8;
+            border-radius: 12px;
+            padding: 1rem 1.3rem;
+            margin: 0.4rem 0 1rem 0;
+        }
+        .verdict-banner.ok {
+            border-left-color: #10B981;
+            background: linear-gradient(90deg, rgba(16, 185, 129, 0.10) 0%, rgba(15, 23, 42, 0.92) 45%);
+        }
+        .verdict-banner.ko {
+            border-left-color: #F43F5E;
+            background: linear-gradient(90deg, rgba(244, 63, 94, 0.12) 0%, rgba(15, 23, 42, 0.92) 45%);
+        }
+        .verdict-kicker {
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+            color: #94A3B8;
+        }
+        .verdict-pdc {
+            font-size: 2rem;
+            font-weight: 800;
+            color: #F8FAFC;
+            line-height: 1.1;
+            margin-top: 0.15rem;
+        }
+        .verdict-banner.ok .verdict-pdc { color: #34D399; }
+        .verdict-banner.ko .verdict-pdc { color: #FB7185; }
+        .verdict-sub {
+            font-size: 0.8rem;
+            color: #94A3B8;
+            margin-top: 0.2rem;
+        }
+        .verdict-right {
+            text-align: right;
+        }
+        .verdict-pill {
+            display: inline-block;
+            font-size: 0.82rem;
+            font-weight: 700;
+            padding: 0.28rem 0.75rem;
+            border-radius: 999px;
+        }
+        .verdict-pill.ok { background: rgba(16, 185, 129, 0.18); color: #6EE7B7; border: 1px solid rgba(52, 211, 153, 0.4); }
+        .verdict-pill.ko { background: rgba(244, 63, 94, 0.18); color: #FDA4AF; border: 1px solid rgba(251, 113, 133, 0.4); }
+        .verdict-pill.neutral { background: rgba(148, 163, 184, 0.16); color: #CBD5E1; border: 1px solid #334155; }
+
+        .be-grid {
+            display: grid;
+            grid-template-columns: 1.15fr 0.85fr;
+            gap: 1rem;
+            margin-bottom: 1rem;
+        }
+        @media (max-width: 820px) {
+            .be-grid { grid-template-columns: 1fr; }
+        }
+        .be-panel {
+            background: rgba(15, 23, 42, 0.82);
+            border: 1px solid #1E293B;
+            border-radius: 12px;
+            padding: 1rem 1.15rem;
+        }
+        .be-panel-title {
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+            color: #64748B;
+            margin-bottom: 0.8rem;
+        }
+        .v-node {
+            background: #0B1120;
+            border: 1px solid #1E293B;
+            border-left: 3px solid #38BDF8;
+            border-radius: 10px;
+            padding: 0.75rem 0.95rem;
+        }
+        .v-node.aval {
+            border-left-color: #818CF8;
+        }
+        .v-node-tag {
+            font-size: 0.66rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+            color: #38BDF8;
+        }
+        .v-node.aval .v-node-tag { color: #818CF8; }
+        .v-node-name {
+            font-size: 1rem;
+            font-weight: 700;
+            color: #F8FAFC;
+            margin-top: 0.15rem;
+        }
+        .v-node-meta {
+            font-size: 0.78rem;
+            color: #94A3B8;
+            margin-top: 0.15rem;
+        }
+        .v-connector {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 0.3rem 0;
+        }
+        .v-line {
+            width: 2px;
+            height: 14px;
+            background: #334155;
+        }
+        .v-gain-pill {
+            font-size: 0.74rem;
+            font-weight: 700;
+            color: #38BDF8;
+            background: rgba(56, 189, 248, 0.12);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            padding: 0.18rem 0.65rem;
+            border-radius: 999px;
+        }
+        .v-arrow {
+            color: #64748B;
+            font-size: 0.85rem;
+            line-height: 0.9;
+        }
+        .spec-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0.48rem 0;
+            border-bottom: 1px solid rgba(30, 41, 59, 0.85);
+            font-size: 0.84rem;
+        }
+        .spec-row:last-child { border-bottom: none; }
+        .spec-k { color: #94A3B8; }
+        .spec-v { color: #F8FAFC; font-weight: 600; text-align: right; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+# === DARK_TECH_THEME_END ===
+
+_appliquer_theme_dark_tech()
+
 st.caption("ℹ️ Si une gamme, un calibre ou une association amont/aval n'apparaît pas dans les listes ou résultats, cela signifie qu'il n'existe pas de filiation répertoriée pour cette combinaison dans les tableaux.")
 
 BASE_DIR = Path(__file__).parent
@@ -192,6 +600,13 @@ def _norm_ir_label(val) -> str:
     # Unifie les plages type "200/250 A" -> "200-250 A" (hors "Ph/N" ou "≤")
     s_norm = re.sub(r"(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)", r"\1-\2", s)
     return s_norm
+
+
+def _fmt_ue_affichage(val: str) -> str:
+    s = str(val or "").strip()
+    s = re.sub(r"^\s*(?:<=|≤)\s*", "", s)
+    s = re.sub(r"\s+CA\s*$", "", s, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def _norm_ue_label(val) -> str:
@@ -422,14 +837,12 @@ def _resume_icu_pool(pool: List[dict], bloc: str, cle: str) -> str:
 
 
 def main() -> None:
-    st.title("Calculateur de Filiation BT — Pouvoir de Coupure Renforcé")
-
     regles = charger_regles()
 
-    # 1. Marque, tension du réseau (Ue) et courant de court-circuit présumé (Ik3)
-    col_marque, col_u, col_ik3 = st.columns([1, 1, 1], gap="large")
+    # === BARRE LATÉRALE COCKPIT (Paramètres + Amont + Aval) ===
+    with st.sidebar:
+        st.markdown('<div class="cockpit-sec-title">0. Paramètres installation</div>', unsafe_allow_html=True)
 
-    with col_marque:
         marques_dispo = sorted({r.get('fabricant') for r in regles if r.get('fabricant')}, key=_cle_tri_naturel)
         if st.session_state.get('filtre_marque') in ('Tous', '— Choisir un fabricant —'):
             del st.session_state['filtre_marque']
@@ -446,41 +859,38 @@ def main() -> None:
                 key='filtre_marque',
             )
 
-    if not marque_choisie:
-        _c_fab, _, _ = st.columns(3)
-        with _c_fab:
-            st.info('Veuillez sélectionner un **fabricant** pour afficher les tensions, disjoncteurs et règles de filiation.')
-        return
+        tension_choisie = UE_PLACEHOLDER
+        ik3_ka = None
+        regles_marque = []
 
-    regles_marque = [r for r in regles if r.get('fabricant') == marque_choisie]
+        if marque_choisie:
+            regles_marque = [r for r in regles if r.get('fabricant') == marque_choisie]
+            tensions_dispo = []
+            for r in regles_marque:
+                t_lbl = _norm_ue_label(r.get('tension_label'))
+                if t_lbl and t_lbl not in tensions_dispo:
+                    tensions_dispo.append(t_lbl)
+            _ue_options = [UE_PLACEHOLDER] + _sort_ue_options(tensions_dispo)
+            tension_choisie = st.selectbox(
+                "Tension assignée d'emploi (Ue) *",
+                options=_ue_options,
+                index=0,
+                format_func=lambda v: v if v == UE_PLACEHOLDER else _fmt_ue_affichage(v),
+                key='sel_tension_ue',
+            )
 
-    with col_u:
-        tensions_dispo = []
-        for r in regles_marque:
-            t_lbl = _norm_ue_label(r.get('tension_label'))
-            if t_lbl and t_lbl not in tensions_dispo:
-                tensions_dispo.append(t_lbl)
-        _ue_options = [UE_PLACEHOLDER] + _sort_ue_options(tensions_dispo)
-        tension_choisie = st.selectbox(
-            "Tension assignée d'emploi (Ue) *",
-            options=_ue_options,
-            index=0,
-            key='sel_tension_ue',
-        )
-        if tension_choisie == UE_PLACEHOLDER:
-            st.info("Sélectionnez une **Tension assignée d'emploi (Ue)** pour continuer.")
-            st.stop()
+            options_ik3 = [None] + list(range(1, 101))
+            ik3_ka = st.selectbox(
+                "Ik3 présumé (kA)",
+                options=options_ik3,
+                index=0,
+                format_func=lambda v: "Choisir Ik3..." if v is None else f"{v} kA",
+                help="Sélectionnez Ik3 de 1 kA en 1 kA.",
+                key="sel_ik3_ka",
+            )
 
-    with col_ik3:
-        options_ik3 = [None] + list(range(1, 101))
-        ik3_ka = st.selectbox(
-            "Ik3 (en kA)",
-            options=options_ik3,
-            index=0,
-            format_func=lambda v: "Choisir Ik3..." if v is None else f"{v} kA",
-            help="Sélectionnez Ik3 de 1 kA en 1 kA à la souris.",
-            key="sel_ik3_ka",
-        )
+    # === ZONE PRINCIPALE : EN-TÊTE ===
+    st.title("Calculateur de Filiation BT — Pouvoir de Coupure Renforcé")
 
     if not regles:
         st.info(
@@ -489,19 +899,26 @@ def main() -> None:
         )
         return
 
+    if not marque_choisie:
+        st.info("Sélectionnez un **fabricant** dans la barre latérale à gauche pour démarrer.")
+        return
+
+    if tension_choisie == UE_PLACEHOLDER:
+        st.info("Sélectionnez une **Tension assignée d'emploi (Ue)** dans la barre latérale à gauche pour continuer.")
+        st.stop()
+
     regles_filtrees_base = [
         r for r in regles_marque if tension_choisie is None or _norm_ue_label(_norm_ue_label(r.get("tension_label"))) == tension_choisie
     ]
 
-    st.divider()
+    # === FILTRES AMONT & AVAL DANS LA BARRE LATÉRALE ===
+    with st.sidebar:
+        st.markdown('<div class="cockpit-sec-title">1. Disjoncteur Amont</div>', unsafe_allow_html=True)
 
-    # 2. Blocs séparés : Disjoncteur Amont / Disjoncteur Aval
-    col_amont, col_aval = st.columns(2, gap="large")
-
-    with col_amont:
-        st.subheader("1. Disjoncteur Amont")
-
-        gammes_am = sorted({_norm_gamme(r.get("amont", {}).get("gamme")) for r in regles_filtrees_base if _norm_gamme(r.get("amont", {}).get("gamme"))}, key=_cle_tri_naturel)
+        gammes_am = sorted(
+            {_norm_gamme(r.get("amont", {}).get("gamme")) for r in regles_filtrees_base if _norm_gamme(r.get("amont", {}).get("gamme"))},
+            key=_cle_tri_naturel,
+        )
         gamme_am = _selectbox_optionnel("Gamme", gammes_am, key="am_gamme")
         pool_am_1 = [
             r for r in regles_filtrees_base if gamme_am is None or _norm_gamme(r.get("amont", {}).get("gamme")) == gamme_am
@@ -527,27 +944,19 @@ def main() -> None:
                 decl_am = _selectbox_optionnel("Déclencheur", decl_am_opts, key="am_decl")
 
         pool_am_3 = [
-            r
-            for r in pool_am_2
-            if decl_am is None or _norm_decl_amont(r.get("amont", {}).get("declencheur")) == decl_am
+            r for r in pool_am_2 if decl_am is None or _norm_decl_amont(r.get("amont", {}).get("declencheur")) == decl_am
         ]
 
         courbe_am = None
         courbes_am = sorted(
-            {
-                str(r.get("amont", {}).get("courbe")).strip()
-                for r in pool_am_3
-                if r.get("amont", {}).get("courbe")
-            },
+            {str(r.get("amont", {}).get("courbe")).strip() for r in pool_am_3 if r.get("amont", {}).get("courbe")},
             key=_cle_tri_naturel,
         )
         if courbes_am:
             courbe_am = _selectbox_optionnel("Courbe", courbes_am, key="am_courbe")
 
         pool_am_3b = [
-            r
-            for r in pool_am_3
-            if courbe_am is None or str(r.get("amont", {}).get("courbe")).strip() == courbe_am
+            r for r in pool_am_3 if courbe_am is None or str(r.get("amont", {}).get("courbe")).strip() == courbe_am
         ]
 
         calibre_am = None
@@ -563,14 +972,10 @@ def main() -> None:
             )
             calibres_am = [x for x in calibres_am if x and x != "—"]
             if len(calibres_am) >= 2:
-                calibre_am = _selectbox_optionnel(
-                    "Calibre (In)", calibres_am, key="am_calibre"
-                )
+                calibre_am = _selectbox_optionnel("Calibre (In)", calibres_am, key="am_calibre")
 
         pool_am_4 = [
-            r
-            for r in pool_am_3b
-            if calibre_am is None or _fmt_calibre_amont(r.get("amont", {})) == calibre_am
+            r for r in pool_am_3b if calibre_am is None or _fmt_calibre_amont(r.get("amont", {})) == calibre_am
         ]
 
         reglage_ir = None
@@ -586,9 +991,7 @@ def main() -> None:
             )
             reglages_ir = [x for x in reglages_ir if x]
             if len(reglages_ir) >= 2:
-                reglage_ir = _selectbox_optionnel(
-                    "Réglage / calibre associé (Ir)", reglages_ir, key="am_ir"
-                )
+                reglage_ir = _selectbox_optionnel("Réglage / calibre associé (Ir)", reglages_ir, key="am_ir")
 
         pool_am_5 = [
             r
@@ -597,16 +1000,13 @@ def main() -> None:
             or _norm_ir_label(r.get("amont", {}).get("reglage_ir_label") or _fmt_calibre_a(r.get("amont", {}).get("reglage_ir_a")))
             == reglage_ir
         ]
-        st.caption(f"Pouvoir de coupure natif amont (Icu) : **{_resume_icu_pool(pool_am_5, 'amont', 'icu_ka')}**")
+        st.caption(f"Icu natif amont : **{_resume_icu_pool(pool_am_5, 'amont', 'icu_ka')}**")
         if gamme_am in ("DPX³ 160", "DPX³ 250"):
             st.caption("Déclencheur : **différentiel ou non différentiel**")
 
-    with col_aval:
-        st.subheader("2. Disjoncteur Aval")
+        st.markdown('<div class="cockpit-sec-title aval">2. Disjoncteur Aval</div>', unsafe_allow_html=True)
 
-        # On borne les propositions aval aux règles compatibles avec l'amont déjà filtré
         pool_av_amont = pool_am_5
-
         gammes_av_base = sorted(
             {_gamme_aval_sans_lettre(r) for r in pool_av_amont if _gamme_aval_sans_lettre(r)},
             key=_cle_tri_naturel,
@@ -622,18 +1022,10 @@ def main() -> None:
                 lettres_av = []
                 lettre_av = None
                 courbes_av = sorted(
-                    {
-                        str(r.get("aval", {}).get("courbe")).strip()
-                        for r in pool_av_1
-                        if r.get("aval", {}).get("courbe")
-                    },
+                    {str(r.get("aval", {}).get("courbe")).strip() for r in pool_av_1 if r.get("aval", {}).get("courbe")},
                     key=_cle_tri_naturel,
                 )
-                courbe_av = (
-                    _selectbox_optionnel("Courbe", courbes_av, key="av_courbe")
-                    if courbes_av
-                    else None
-                )
+                courbe_av = _selectbox_optionnel("Courbe", courbes_av, key="av_courbe") if courbes_av else None
             else:
                 courbe_av = None
                 lettres_av = sorted(
@@ -666,11 +1058,7 @@ def main() -> None:
                 {r.get("aval", {}).get("tranche_label") for r in pool_av_2 if r.get("aval", {}).get("tranche_label")},
                 key=_cle_tri_tranche,
             )
-            tranche_av = (
-                _selectbox_optionnel("Calibre / tranche", tranches_av, key="av_tranche")
-                if len(tranches_av) >= 2
-                else None
-            )
+            tranche_av = _selectbox_optionnel("Calibre / tranche", tranches_av, key="av_tranche") if len(tranches_av) >= 2 else None
         else:
             tranche_av = None
 
@@ -678,9 +1066,9 @@ def main() -> None:
             r for r in pool_av_2 if tranche_av is None or r.get("aval", {}).get("tranche_label") == tranche_av
         ]
         if gamme_av_base is not None:
-            st.caption(f"Pouvoir de coupure natif aval (Icu) : **{_resume_icu_pool(pool_av_3, 'aval', 'icu_natif_ka')}**")
+            st.caption(f"Icu natif aval : **{_resume_icu_pool(pool_av_3, 'aval', 'icu_natif_ka')}**")
 
-    # Filtrage final des règles + pages candidates (même si la case précise est vide)
+    # === FILTRAGE FINAL DES RÈGLES ===
     resultats: List[dict] = []
     pages_candidates: List[str] = []
 
@@ -727,6 +1115,49 @@ def main() -> None:
 
         resultats.append(r)
 
+    # === BANDEAU KPI COCKPIT ===
+    pdc_vals = [float(r["pdc_filiation_ka"]) for r in resultats if r.get("pdc_filiation_ka") is not None]
+    pdc_max = max(pdc_vals) if pdc_vals else None
+    pdc_min = min(pdc_vals) if pdc_vals else None
+
+    if ik3_ka is None:
+        ik3_cls, ik3_val, ik3_sub = "neutral", "Non saisi", "Sélectionner Ik3 à gauche"
+    elif not pdc_vals:
+        ik3_cls, ik3_val, ik3_sub = "ko", "Aucune règle", f"Ik3 demandé : {ik3_ka} kA"
+    else:
+        nb_ok = sum(1 for v in pdc_vals if v >= ik3_ka)
+        if nb_ok == len(pdc_vals):
+            ik3_cls, ik3_val, ik3_sub = "ok", "Conforme", f"{round(nb_ok / len(pdc_vals) * 100)} % conforme ({nb_ok}/{len(pdc_vals)} · Ik3 = {ik3_ka} kA)"
+        elif nb_ok > 0:
+            ik3_cls, ik3_val, ik3_sub = "neutral", "Partiel", f"{nb_ok}/{len(pdc_vals)} ≥ {ik3_ka} kA"
+        else:
+            ik3_cls, ik3_val, ik3_sub = "ko", "Non conforme", f"Max {_fmt_ka(pdc_max)} < {ik3_ka} kA"
+
+    if len(resultats) != 1:
+        k1, k2, k3 = st.columns(3, gap="medium")
+        with k1:
+            st.markdown(
+                f'<div class="kpi-card"><div class="kpi-label">Combinaisons trouvées</div>'
+                f'<div class="kpi-val">{len(resultats)}</div>'
+                f'<div class="kpi-sub">{marque_choisie} · {tension_choisie}</div></div>',
+                unsafe_allow_html=True,
+            )
+        with k2:
+            pdc_txt = _fmt_ka(pdc_max) if pdc_max is not None else "—"
+            pdc_sub = f"Plage : {_fmt_ka(pdc_min)} à {_fmt_ka(pdc_max)}" if (pdc_min is not None and pdc_min != pdc_max) else "Pouvoir de coupure renforcé"
+            st.markdown(
+                f'<div class="kpi-card neutral"><div class="kpi-label">PdC Filiation max</div>'
+                f'<div class="kpi-val">{pdc_txt}</div>'
+                f'<div class="kpi-sub">{pdc_sub}</div></div>',
+                unsafe_allow_html=True,
+            )
+        with k3:
+            st.markdown(
+                f'<div class="kpi-card {ik3_cls}"><div class="kpi-label">Statut Ik3</div>'
+                f'<div class="kpi-val">{ik3_val}</div>'
+                f'<div class="kpi-sub">{ik3_sub}</div></div>',
+                unsafe_allow_html=True,
+            )
     st.divider()
     st.subheader(f"Résultats ({len(resultats)} combinaison(s) trouvée(s))")
 
@@ -739,27 +1170,6 @@ def main() -> None:
         )
         pages_a_afficher = pages_candidates or _lister_pages_disponibles(regles_filtrees_base)
     else:
-        if ik3_ka is not None:
-            nb_ok = sum(
-                1
-                for r in resultats
-                if r.get("pdc_filiation_ka") is not None and ik3_ka <= float(r["pdc_filiation_ka"])
-            )
-            nb_ko = len(resultats) - nb_ok
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Combinaisons trouvées", len(resultats))
-            c2.metric("Filiation OK (Ik3 ≤ PdC)", nb_ok)
-            c3.metric("Hors PdC filiation", nb_ko)
-
-            if nb_ok == len(resultats):
-                st.success(f"✅ **Filiation OK** pour Ik3 = {_fmt_num(ik3_ka)} kA sur l'ensemble des lignes affichées.")
-            elif nb_ok == 0:
-                st.error(f"❌ **Hors PdC filiation** pour Ik3 = {_fmt_num(ik3_ka)} kA.")
-            else:
-                st.warning(
-                    f"⚠️ **Résultat mixte** pour Ik3 = {_fmt_num(ik3_ka)} kA : "
-                    f"{nb_ok} OK / {nb_ko} hors PdC filiation."
-                )
 
         lignes_affichage: List[Dict[str, str]] = []
         for r in resultats:
@@ -820,15 +1230,26 @@ def main() -> None:
         st.info("**Notice technique — Filiation 3 niveaux :** Lorsque l'iDT40T est placé au troisième niveau, en aval d'un NSX au premier niveau et d'un iDT40N, iC60 ou C120 au deuxième niveau, son pouvoir de coupure est renforcé de 10 à 20 kA.")
     if (gamme_am == "iC60" and perf_am in ("N", "H")) or (gamme_av_base == "iC60" and lettre_av in ("N", "H")):
         st.info("**Note technique — Reflex iC60N/H :** Filiation Reflex iC60N/H = iC60N/H — Pouvoir de coupure renforcée = 20 kA eff.")
-    _afficher_carte_filiation_visuelle(lignes_affichage)
-    st.dataframe(
-        lignes_affichage,
-        width="stretch",
-        hide_index=True,
-        column_config={
-            "Amont": st.column_config.TextColumn("Amont", width="medium"),
-        },
-    )
+    _afficher_carte_filiation_visuelle(lignes_affichage, ik3_ka=ik3_ka)
+    if len(lignes_affichage) == 1:
+        with st.expander("Voir le détail tabulaire", expanded=False):
+            st.dataframe(
+                lignes_affichage,
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "Amont": st.column_config.TextColumn("Amont", width="medium"),
+                },
+            )
+    else:
+        st.dataframe(
+            lignes_affichage,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Amont": st.column_config.TextColumn("Amont", width="medium"),
+            },
+        )
 
     # Ouverture / visualisation du PDF de référence (même quand aucune valeur n'existe dans la case)
     if pages_a_afficher:

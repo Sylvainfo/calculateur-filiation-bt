@@ -6,3 +6,4 @@ __pycache__/
 Catalogue Schneider/
 verrous/
 *.bak_*
+backups/
