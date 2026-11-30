@@ -164,6 +164,8 @@ def _fmt_ka(val: NumType) -> str:
 def _gamme_aval_sans_lettre(r: dict) -> str:
     av = r.get("aval", {})
     gamme_brute = (_norm_gamme(_norm_gamme(av.get("gamme"))) or "").strip()
+    if str(r.get("fabricant") or "").strip().casefold() == "legrand":
+        return gamme_brute
     perf = (av.get("perf") or "").strip()
 
     if perf and gamme_brute.endswith(perf) and len(gamme_brute) > len(perf):
@@ -218,33 +220,53 @@ def _cle_tri_tranche(s: str) -> tuple:
     return (is_upper_bound, first_num, txt)
 
 
-def _trouver_pdf_page(page_code: Optional[str]) -> Optional[Path]:
-    if not page_code or not DOSSIER_PDF.exists():
+def _dossiers_pdf_pour_fabricant(fabricant: Optional[str] = None) -> List[Path]:
+    dossiers: List[Path] = []
+    if fabricant:
+        fab_clean = fabricant.strip()
+        candidats_fab = [
+            BASE_DIR / fab_clean / "pages_pdf",
+            BASE_DIR / fab_clean.split()[0] / "pages_pdf",
+        ]
+        for d in candidats_fab:
+            if d.exists() and d.is_dir() and d not in dossiers:
+                dossiers.append(d)
+    if DOSSIER_PDF.exists() and DOSSIER_PDF not in dossiers:
+        dossiers.append(DOSSIER_PDF)
+    for d in [BASE_DIR / "Schneider" / "pages_pdf", BASE_DIR / "Legrand" / "pages_pdf", BASE_DIR / "pages_pdf"]:
+        if d.exists() and d.is_dir() and d not in dossiers:
+            dossiers.append(d)
+    return dossiers
+
+
+def _trouver_pdf_page(page_code: Optional[str], fabricant: Optional[str] = None) -> Optional[Path]:
+    if not page_code:
         return None
-    candidats = [
-        DOSSIER_PDF / f"{page_code}.pdf",
-        DOSSIER_PDF / f"{page_code.replace('-', '.')}.pdf",
-        DOSSIER_PDF / f"{page_code.replace('.', '-')}.pdf",
-    ]
-    for c in candidats:
-        if c.exists() and c.is_file():
-            return c
-    cible_norm = page_code.lower().replace("-", "").replace(".", "").replace("_", "")
-    for f in sorted(DOSSIER_PDF.glob("*.pdf")):
-        nom_norm = f.stem.lower().replace("-", "").replace(".", "").replace("_", "")
-        if cible_norm and cible_norm in nom_norm:
-            return f
+    cible_norm = page_code.lower().replace("-", "").replace(".", "").replace("_", "").replace(" ", "")
+    for dossier in _dossiers_pdf_pour_fabricant(fabricant):
+        candidats = [
+            dossier / f"{page_code}.pdf",
+            dossier / f"{page_code.replace('-', '.')}.pdf",
+            dossier / f"{page_code.replace('.', '-')}.pdf",
+        ]
+        for c in candidats:
+            if c.exists() and c.is_file():
+                return c
+        for f in sorted(dossier.glob("*.pdf")):
+            nom_norm = f.stem.lower().replace("-", "").replace(".", "").replace("_", "").replace(" ", "")
+            if cible_norm and cible_norm in nom_norm:
+                return f
     return None
 
 
-def _lister_pages_disponibles(regles: List[dict]) -> List[str]:
+def _lister_pages_disponibles(regles: List[dict], fabricant: Optional[str] = None) -> List[str]:
     pages = []
     for r in regles:
         p = r.get("page_catalogue")
         if p and p not in pages:
             pages.append(p)
-    if DOSSIER_PDF.exists():
-        for f in sorted(DOSSIER_PDF.glob("*.pdf")):
+    for dossier in _dossiers_pdf_pour_fabricant(fabricant):
+        for f in sorted(dossier.glob("*.pdf")):
             if f.stem not in pages:
                 pages.append(f.stem)
     return pages
@@ -291,8 +313,17 @@ def _charger_toutes_bases_cached(signature: tuple) -> List[dict]:
             data = json.loads(fp.read_text(encoding="utf-8"))
         except Exception:
             continue
-        fab_fichier = (data.get("fabricant") or "Schneider Electric").strip()
-        for r in data.get("regles", []):
+        if isinstance(data, list):
+            fab_fichier = "Legrand" if "legrand" in fp.stem.lower() else "Schneider Electric"
+            liste_regles = data
+        elif isinstance(data, dict):
+            fab_fichier = (data.get("fabricant") or ("Legrand" if "legrand" in fp.stem.lower() else "Schneider Electric")).strip()
+            liste_regles = data.get("regles", [])
+        else:
+            continue
+        for r in liste_regles:
+            if not isinstance(r, dict):
+                continue
             regle = dict(r)
             if not regle.get("fabricant"):
                 regle["fabricant"] = fab_fichier
@@ -548,7 +579,24 @@ def main() -> None:
             or _norm_ir_label(r.get("amont", {}).get("reglage_ir_label") or _fmt_calibre_a(r.get("amont", {}).get("reglage_ir_a")))
             == reglage_ir
         ]
+        courbes_am = sorted(
+            {
+                str(r.get("amont", {}).get("courbe")).strip()
+                for r in pool_am_5
+                if r.get("amont", {}).get("courbe")
+            },
+            key=_cle_tri_naturel,
+        )
+        if courbes_am:
+            courbe_am = _selectbox_optionnel("Courbe amont", courbes_am, key="am_courbe")
+            pool_am_5 = [
+                r
+                for r in pool_am_5
+                if courbe_am is None or str(r.get("amont", {}).get("courbe")).strip() == courbe_am
+            ]
         st.caption(f"Pouvoir de coupure natif amont (Icu) : **{_resume_icu_pool(pool_am_5, 'amont', 'icu_ka')}**")
+        if gamme_am in ("DPX³ 160", "DPX³ 250"):
+            st.caption("Déclencheur : **différentiel ou non différentiel**")
 
     with col_aval:
         st.subheader("2. Disjoncteur Aval")
@@ -567,17 +615,42 @@ def main() -> None:
         ]
 
         if gamme_av_base is not None:
-            lettres_av = sorted(
-                {r.get("aval", {}).get("perf") for r in pool_av_1 if r.get("aval", {}).get("perf")},
-                key=_cle_tri_naturel,
-            )
-            lettre_av = _selectbox_optionnel("Niveau de coupure aval", lettres_av, key="av_lettre")
+            if marque_choisie == "Legrand":
+                lettres_av = []
+                lettre_av = None
+                courbes_av = sorted(
+                    {
+                        str(r.get("aval", {}).get("courbe")).strip()
+                        for r in pool_av_1
+                        if r.get("aval", {}).get("courbe")
+                    },
+                    key=_cle_tri_naturel,
+                )
+                courbe_av = (
+                    _selectbox_optionnel("Courbe aval", courbes_av, key="av_courbe")
+                    if courbes_av
+                    else None
+                )
+            else:
+                courbe_av = None
+                lettres_av = sorted(
+                    {r.get("aval", {}).get("perf") for r in pool_av_1 if r.get("aval", {}).get("perf")},
+                    key=_cle_tri_naturel,
+                )
+                lettre_av = _selectbox_optionnel("Niveau de coupure aval", lettres_av, key="av_lettre")
         else:
+            lettres_av = []
             lettre_av = None
+            courbe_av = None
 
-        pool_av_1b = [r for r in pool_av_1 if lettre_av is None or r.get("aval", {}).get("perf") == lettre_av]
+        pool_av_1b = [
+            r
+            for r in pool_av_1
+            if (lettre_av is None or r.get("aval", {}).get("perf") == lettre_av)
+            and (courbe_av is None or str(r.get("aval", {}).get("courbe")).strip() == courbe_av)
+        ]
 
-        if lettre_av is not None:
+        if lettre_av is not None or courbe_av is not None or (marque_choisie == "Legrand" and gamme_av_base is not None):
             decls_av = sorted(_options_decl_aval_pertinentes(pool_av_1b), key=_cle_tri_naturel)
             decl_av = _selectbox_optionnel("Déclencheur aval", decls_av, key="av_decl") if decls_av else None
         else:
@@ -585,7 +658,7 @@ def main() -> None:
 
         pool_av_2 = [r for r in pool_av_1b if decl_av is None or r.get("aval", {}).get("declencheur") == decl_av]
 
-        if lettre_av is not None or (decl_av is not None and not lettres_av):
+        if lettre_av is not None or courbe_av is not None or (marque_choisie == "Legrand" and gamme_av_base is not None) or (decl_av is not None and not lettres_av):
             tranches_av = sorted(
                 {r.get("aval", {}).get("tranche_label") for r in pool_av_2 if r.get("aval", {}).get("tranche_label")},
                 key=_cle_tri_tranche,
@@ -616,8 +689,10 @@ def main() -> None:
         match_am_famille = (gamme_am is None or _norm_gamme(_norm_gamme(am.get("gamme"))) == gamme_am) and (
             perf_am is None or am.get("perf") == perf_am
         )
-        match_av_famille = (gamme_av_base is None or _gamme_aval_sans_lettre(r) == gamme_av_base) and (
-            lettre_av is None or av.get("perf") == lettre_av
+        match_av_famille = (
+            (gamme_av_base is None or _gamme_aval_sans_lettre(r) == gamme_av_base)
+            and (lettre_av is None or av.get("perf") == lettre_av)
+            and (courbe_av is None or str(av.get("courbe") or "").strip() == courbe_av)
         )
         if page_code and match_am_famille and match_av_famille and page_code not in pages_candidates:
             pages_candidates.append(page_code)
@@ -637,6 +712,8 @@ def main() -> None:
         if gamme_av_base is not None and _gamme_aval_sans_lettre(r) != gamme_av_base:
             continue
         if lettre_av is not None and av.get("perf") != lettre_av:
+            continue
+        if courbe_av is not None and str(av.get("courbe") or "").strip() != courbe_av:
             continue
         if decl_av is not None and av.get("declencheur") != decl_av:
             continue
@@ -701,12 +778,27 @@ def main() -> None:
                     "Page": page_code or "—",
                     "Tension": _norm_ue_label(_norm_ue_label(r.get("tension_label"))) or "—",
                     "Amont": (
-                        "{0} ({1})".format(
-                            " ".join(p for p in [str(am.get("gamme") or "").strip(), str(am.get("perf") or "").strip()] if p),
-                            str(am.get("declencheur")).strip(),
+                        " ".join(
+                            p
+                            for p in [
+                                (
+                                    f"{str(am.get('gamme') or '').strip()} ({str(am.get('declencheur')).strip()})"
+                                    if str(am.get("gamme") or "").strip() in ("DPX³ 160", "DPX³ 250")
+                                    and am.get("declencheur")
+                                    and str(am.get("declencheur")).strip().casefold() != "tous"
+                                    else str(am.get("gamme") or "").strip()
+                                ),
+                                str(am.get("perf") or "").strip(),
+                                (
+                                    f"({str(am.get('declencheur')).strip()})"
+                                    if str(am.get("gamme") or "").strip() not in ("DPX³ 160", "DPX³ 250")
+                                    and am.get("declencheur")
+                                    and str(am.get("declencheur")).strip().casefold() != "tous"
+                                    else ""
+                                ),
+                            ]
+                            if p
                         )
-                        if am.get("declencheur") and str(am.get("declencheur")).strip().casefold() != "tous"
-                        else " ".join(p for p in [str(am.get("gamme") or "").strip(), str(am.get("perf") or "").strip()] if p)
                     ),
                     "Icu amont (kA)": _fmt_num(am.get("icu_ka")),
                     "In amont": _fmt_calibre_amont(am),
@@ -724,7 +816,14 @@ def main() -> None:
     if (gamme_am == "iC60" and perf_am in ("N", "H")) or (gamme_av_base == "iC60" and lettre_av in ("N", "H")):
         st.info("**Note technique — Reflex iC60N/H :** Filiation Reflex iC60N/H = iC60N/H — Pouvoir de coupure renforcée = 20 kA eff.")
     _afficher_carte_filiation_visuelle(lignes_affichage)
-    st.dataframe(lignes_affichage, width='stretch', hide_index=True)
+    st.dataframe(
+        lignes_affichage,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Amont": st.column_config.TextColumn("Amont", width="large"),
+        },
+    )
 
     # Ouverture / visualisation du PDF de référence (même quand aucune valeur n'existe dans la case)
     if pages_a_afficher:
