@@ -5,3 +5,4 @@ __pycache__/
 *.py[cod]
 Catalogue Schneider/
 verrous/
+*.bak_*
