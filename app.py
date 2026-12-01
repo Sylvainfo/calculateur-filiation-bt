@@ -844,6 +844,12 @@ def _extraire_champs_bloc(r: dict, bloc: str) -> dict:
     d = r.get(bloc, {}) if isinstance(r, dict) else {}
     gamme = _norm_gamme(d.get("gamme")) or ""
     perf = str(d.get("perf") or "").strip()
+    if gamme:
+        _m_gp = re.match(r"^(iC60|iK60|iDT40|iDD40|C60|C120|NG125|DT40)([NHLFKTBaSR])$", gamme)
+        if _m_gp:
+            gamme = _m_gp.group(1)
+            if not perf:
+                perf = _m_gp.group(2)
     decl = _norm_decl_amont(d.get("declencheur")) or str(d.get("declencheur") or "").strip()
     courbe = str(d.get("courbe") or "").strip()
     if bloc == "amont":
@@ -903,6 +909,10 @@ def _selectionner_appareil_cascade(items: list, titre: str, prefix: str):
         if cal:
             criteres["calibre"] = cal
             pool = [it for it in pool if it["calibre"] == cal]
+    elif len(calibres) == 1:
+        st.selectbox("Calibre (In)", options=calibres, index=0, disabled=True, key=f"{prefix}_calibre_fixe")
+    else:
+        st.selectbox("Calibre (In)", options=["Tous calibres"], index=0, disabled=True, key=f"{prefix}_calibre_tous")
 
     irs = sorted({it["ir"] for it in pool if it["ir"]}, key=_cle_tri_tranche)
     if len(irs) >= 2:
@@ -935,14 +945,279 @@ def _pdc_num(r: dict):
         return None
 
 
+def calculer_imp_transformateur_mohm(
+    sn_kva: float,
+    ucc_pct: float,
+    u20_v: float = 400.0,
+    ratio_x_sur_r: float = 3.2,
+) -> tuple[float, float]:
+    """IEC 60909 / UTE C 15-105 : retourne (R_tr, X_tr) en mOhm rapportés au secondaire BT."""
+    if sn_kva <= 0 or ucc_pct <= 0 or u20_v <= 0:
+        return 0.0, 0.0
+    z_tr_mohm = (ucc_pct / 100.0) * ((u20_v ** 2) / (sn_kva * 1000.0)) * 1000.0
+    cos_phi = 1.0 / (1.0 + (ratio_x_sur_r ** 2)) ** 0.5
+    sin_phi = max(0.0, 1.0 - (cos_phi ** 2)) ** 0.5
+    return z_tr_mohm * cos_phi, z_tr_mohm * sin_phi
+
+
+def calculer_imp_cable_froid_mohm(
+    longueur_m: float,
+    section_mm2: float,
+    matiere: str = "Cu",
+    paralleles: int = 1,
+    neutre_reduit: bool = False,
+    section_neutre_mm2=None,
+    x_lin_mohm_m: float = 0.08,
+) -> dict:
+    """
+    Impédance de câble à froid (~20 °C) en mOhm selon NF C 15-100 / UTE C 15-105 / IEC 60909 :
+    - r_3p, x_3p : impédance directe par phase (Ik3)
+    - r_1p, x_1p : impédance de boucle phase-retour (Ik1, plafonnée à Ik3)
+    """
+    if longueur_m <= 0.0 or section_mm2 <= 0.0:
+        return {"r_3p": 0.0, "x_3p": 0.0, "r_1p": 0.0, "x_1p": 0.0}
+    nb_par = max(1, int(paralleles))
+    rho_20 = 18.5 if str(matiere).upper() == "CU" else 29.4
+    r_ph = (rho_20 * longueur_m) / (section_mm2 * nb_par)
+    x_ph = (x_lin_mohm_m * longueur_m) / nb_par
+
+    if neutre_reduit:
+        if section_neutre_mm2 is not None and section_neutre_mm2 > 0:
+            r_n = (rho_20 * longueur_m) / (float(section_neutre_mm2) * nb_par)
+        else:
+            r_n = r_ph * 2.0
+        r_1p = r_ph + r_n
+        x_1p = x_ph + (x_ph * 1.15)
+    else:
+        r_1p = 2.0 * r_ph
+        x_1p = 2.0 * x_ph
+    return {"r_3p": r_ph, "x_3p": x_ph, "r_1p": r_1p, "x_1p": x_1p}
+
+
+def calculer_ik3_ik1_ka(
+    r_3p_mohm: float,
+    x_3p_mohm: float,
+    r_1p_mohm: float,
+    x_1p_mohm: float,
+    u20_v: float = 400.0,
+    c_max: float = 1.05,
+    ik1_connu_ka: Optional[float] = None,
+) -> dict:
+    """Calcule Ik3 et Ik1 en kA avec c_max = 1,05 (IEC 60909) et borne stricte Ik1 <= Ik3."""
+    u0_v = u20_v / (3.0 ** 0.5)
+    z_3p_mohm = (r_3p_mohm ** 2 + x_3p_mohm ** 2) ** 0.5
+    ik3_ka = 100.0 if z_3p_mohm <= 1e-9 else (c_max * u0_v) / z_3p_mohm
+
+    if ik1_connu_ka is not None and ik1_connu_ka > 0:
+        ik1_ka = float(ik1_connu_ka)
+    else:
+        # Estimation rapide : ordre de grandeur conservateur sans jamais dépasser Ik3
+        z_1p_mohm = (r_1p_mohm ** 2 + x_1p_mohm ** 2) ** 0.5
+        ik1_boucle = 100.0 if z_1p_mohm <= 1e-9 else (c_max * u0_v) / z_1p_mohm
+        ik1_ka = min(ik1_boucle, 0.95 * ik3_ka)
+
+    ik1_ka = min(ik1_ka, ik3_ka)
+    return {
+        "ik3_ka": ik3_ka,
+        "ik1_ka": ik1_ka,
+        "ik1_estime": False,
+        "ik_contraignant_ka": ik3_ka,
+        "z_3p_mohm": z_3p_mohm,
+    }
+
 def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, ik3_ka=None) -> None:
-    """Évalue indépendamment les paires 1->2 (Ue 1-2), 2->3 et 1->3 (Ue 3) avec affichage structuré."""
-    st.subheader("Vérification par paire (3 niveaux : 1 → 2 → 3)")
+    import math
 
-    if not regles_marque:
-        st.warning("Aucune règle disponible pour ce fabricant.")
-        return
+    st.markdown("### Vérification 3 niveaux (Bêta) — Transformateur, câbles et Icc aval")
 
+    # === 1. PARAMÈTRES TRANSFORMATEUR & CÂBLES ===
+    with st.expander("Estimation Ik", expanded=True):
+        t1, t2, t3, t4 = st.columns(4, gap="small")
+        sn_presets = [100, 160, 250, 400, 630, 800, 1000, 1250, 1600, 2000, 2500]
+        cb_tr, cb_td1, cb_td2 = st.columns([2, 1, 1], gap="medium")
+        with cb_tr:
+            type_source = st.radio(
+                "Source d'alimentation",
+                options=["Transformateur HTA/BT", "Tarif à puissance surveillée"],
+                horizontal=True,
+                key="n3_type_source",
+            )
+            avec_transfo = (type_source == "Transformateur HTA/BT")
+        with cb_td1:
+            avec_td1 = st.checkbox("TD1", value=True, key="n3_avec_td1")
+        with cb_td2:
+            avec_td2 = st.checkbox("TD2", value=True, disabled=not avec_td1, key="n3_avec_td2")
+        if not avec_td1:
+            avec_td2 = False
+        if avec_transfo:
+            with st.container(border=True):
+                st.markdown("**Transformateur HTA/BT**")
+                t1, t2, t3, t4 = st.columns([1, 1, 1, 1.5], gap="medium")
+                with t1:
+                    _sn_usuelles = [50.0, 100.0, 160.0, 250.0, 400.0, 630.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3150.0]
+                    sn_kva = st.selectbox("Puissance Sn (kVA)", options=_sn_usuelles, index=_sn_usuelles.index(1000.0), format_func=lambda x: f"{x:g}", key="n3_tr_sn_kva")
+                with t2:
+                    ucc_pct = st.number_input("Tension de cc ucc (%)", min_value=1.0, max_value=15.0, value=5.0, step=0.25, key="n3_tr_ucc_pct")
+                with t3:
+                    u20_v = st.number_input("Tension à vide U20 (V)", min_value=230.0, max_value=690.0, value=400.0, step=5.0, key="n3_tr_u20_v")
+                i2n_calc = (sn_kva * 1000.0) / (math.sqrt(3.0) * u20_v)
+                with t4:
+                    utiliser_i2n_manuel = st.checkbox("Forcer I2n (A)", value=False, key="n3_tr_forcer_i2n")
+                    if utiliser_i2n_manuel:
+                        i2n_a = st.number_input("Courant secondaire I2n (A)", min_value=10.0, max_value=10000.0, value=round(i2n_calc, 1), step=10.0, key="n3_tr_i2n_a")
+                    else:
+                        i2n_a = i2n_calc
+                        st.caption(f"I2n calculé : **{i2n_a:.0f} A** (Sn={sn_kva:g} kVA · U20={u20_v:g} V)")
+
+        else:
+            sn_kva = 1000.0
+            ucc_pct = 5.0
+            with st.container(border=True):
+                st.markdown("**Tarif à puissance surveillée (source réseau)**")
+                s1, s2 = st.columns([1.2, 1.2], gap="medium")
+                with s1:
+                    ik3_source_tps_ka = st.number_input("Ik3 source (kA)", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="n3_tps_ik3_ka")
+                with s2:
+                    u20_v = st.number_input("Tension à vide U20 (V)", min_value=230.0, max_value=690.0, value=400.0, step=5.0, key="n3_tps_u20_v")
+            i2n_a = (sn_kva * 1000.0) / (math.sqrt(3.0) * u20_v)
+
+        def _saisie_troncon(titre: str, prefix: str, def_len: float, def_sec: float, def_mat: str = "Cu", def_par: int = 1):
+            with st.container(border=True):
+                st.markdown(f"**{titre}**")
+                r1_a, r1_b = st.columns(2, gap="small")
+                with r1_a:
+                    long_m = st.number_input("Longueur (m)", min_value=0.0, max_value=2000.0, value=def_len, step=1.0, key=f"{prefix}_len")
+                with r1_b:
+                    _sections_usuelles = [1.5, 2.5, 4.0, 6.0, 10.0, 16.0, 25.0, 35.0, 50.0, 70.0, 95.0, 120.0, 150.0, 185.0, 240.0, 300.0, 400.0, 500.0, 630.0]
+                    _idx_sec = min(range(len(_sections_usuelles)), key=lambda i: abs(_sections_usuelles[i] - float(def_sec)))
+                    sec_mm2 = st.selectbox("Section (mm²)", options=_sections_usuelles, index=_idx_sec, format_func=lambda x: f"{x:g}", key=f"{prefix}_sec")
+                r2_a, r2_b = st.columns(2, gap="small")
+                with r2_a:
+                    mat = st.selectbox("Matière", options=["Cu", "Al"], index=0 if def_mat == "Cu" else 1, key=f"{prefix}_mat")
+                with r2_b:
+                    para = st.number_input("Nbre de conducteurs", min_value=1, max_value=12, value=def_par, step=1, key=f"{prefix}_par")
+                neutre_reduit = st.checkbox("Neutre réduit", value=False, key=f"{prefix}_nr")
+                sec_n_mm2 = float(sec_mm2)
+                if neutre_reduit:
+                    _opts_n = [s for s in _sections_usuelles if s <= float(sec_mm2)]
+                    _cible_n = float(sec_mm2) / 2.0
+                    _idx_n = min(range(len(_opts_n)), key=lambda i: abs(_opts_n[i] - _cible_n))
+                    sec_n_mm2 = st.selectbox("Section neutre (mm²)", options=_opts_n, index=_idx_n, format_func=lambda x: f"{x:g}", key=f"{prefix}_sec_n")
+                return {
+                    "long_m": float(long_m),
+                    "sec_mm2": float(sec_mm2),
+                    "mat": mat,
+                    "para": int(para),
+                    "neutre_reduit": bool(neutre_reduit),
+                    "sec_n_mm2": float(sec_n_mm2),
+                }
+
+        l1, l2, l3 = st.columns(3, gap="medium")
+        with l1:
+            if True:
+                troncon_01 = _saisie_troncon("Liaison Transfo → TGBT", "n3_c01", def_len=5.0, def_sec=240.0, def_mat="Cu", def_par=1)
+            else:
+                troncon_01 = {"long_m": 0.0, "sec_mm2": 240.0, "mat": "Cu", "para": 1, "neutre_reduit": False, "sec_n_mm2": 240.0}
+                st.caption("Pas de liaison Transfo → TGBT")
+        with l2:
+            if avec_td1:
+                troncon_12 = _saisie_troncon("Liaison TGBT → TD1", "n3_c12", def_len=30.0, def_sec=35.0, def_mat="Cu", def_par=1)
+            else:
+                troncon_12 = {"long_m": 0.0, "sec_mm2": 35.0, "mat": "Cu", "para": 1, "neutre_reduit": False, "sec_n_mm2": 35.0}
+                st.caption("TD1 désactivé")
+        with l3:
+            troncon_23 = _saisie_troncon("Liaison TD1 → TD2", "n3_c23", def_len=15.0, def_sec=16.0, def_mat="Cu", def_par=1)
+
+        ik1_override_actif = st.checkbox(
+            "Saisir Ik1 source manuellement (sinon estimation conservatrice ≤ Ik3)",
+            value=False,
+            key="n3_ik1_manuel_chk",
+        )
+        ik1_source_manuel_ka = None
+        if ik1_override_actif:
+            ik1_source_manuel_ka = st.number_input(
+                "Ik1 aux bornes source (kA)",
+                min_value=0.1,
+                max_value=250.0,
+                value=25.0,
+                step=0.5,
+                key="n3_ik1_source_ka",
+            )
+
+        _visuel_slot = st.empty()
+    # === 2. CALCUL IMPÉDANCES (TRANSFO + CÂBLES À FROID C_MAX = 1,05) ===
+    c_max = 1.05
+    # Impédance transformateur rapportée au secondaire (en mOhm)
+    u_ph_v = u20_v / math.sqrt(3.0)
+    z_tr_ohm = (ucc_pct / 100.0) * ((u20_v ** 2) / (sn_kva * 1000.0))
+    z_tr_mohm = z_tr_ohm * 1000.0
+    # Répartition conservatrice R_tr / X_tr (ratio X/R typique BT ~ 3,2 => cos(phi_cc) ~ 0,30)
+    r_tr_mohm = z_tr_mohm * 0.30
+    x_tr_mohm = z_tr_mohm * math.sqrt(max(0.0, 1.0 - 0.30 ** 2))
+
+    c01 = calculer_imp_cable_froid_mohm(
+        longueur_m=troncon_01["long_m"],
+        section_mm2=troncon_01["sec_mm2"],
+        matiere=troncon_01["mat"],
+        paralleles=troncon_01["para"],
+        neutre_reduit=troncon_01["neutre_reduit"],
+        section_neutre_mm2=troncon_01["sec_n_mm2"],
+    )
+    c12 = calculer_imp_cable_froid_mohm(
+        longueur_m=troncon_12["long_m"],
+        section_mm2=troncon_12["sec_mm2"],
+        matiere=troncon_12["mat"],
+        paralleles=troncon_12["para"],
+        neutre_reduit=troncon_12["neutre_reduit"],
+        section_neutre_mm2=troncon_12["sec_n_mm2"],
+    )
+    c23 = calculer_imp_cable_froid_mohm(
+        longueur_m=troncon_23["long_m"],
+        section_mm2=troncon_23["sec_mm2"],
+        matiere=troncon_23["mat"],
+        paralleles=troncon_23["para"],
+        neutre_reduit=troncon_23["neutre_reduit"],
+        section_neutre_mm2=troncon_23["sec_n_mm2"],
+    )
+
+    if not avec_transfo:
+        _z_src_mohm = (1.05 * u20_v) / (math.sqrt(3.0) * max(ik3_source_tps_ka, 0.1))
+        x_tr_mohm = _z_src_mohm / math.sqrt(1.0 + 0.3 ** 2)
+        r_tr_mohm = 0.3 * x_tr_mohm
+    icc_n1 = calculer_ik3_ik1_ka(
+        r_tr_mohm + c01["r_3p"],
+        x_tr_mohm + c01["x_3p"],
+        r_tr_mohm + c01["r_1p"],
+        x_tr_mohm + c01["x_1p"],
+        u20_v=u20_v,
+        c_max=c_max,
+        ik1_connu_ka=ik1_source_manuel_ka,
+    )
+    icc_n2 = calculer_ik3_ik1_ka(
+        r_tr_mohm + c01["r_3p"] + c12["r_3p"],
+        x_tr_mohm + c01["x_3p"] + c12["x_3p"],
+        r_tr_mohm + c01["r_1p"] + c12["r_1p"],
+        x_tr_mohm + c01["x_1p"] + c12["x_1p"],
+        u20_v=u20_v,
+        c_max=c_max,
+    )
+    icc_n3 = calculer_ik3_ik1_ka(
+        r_tr_mohm + c01["r_3p"] + c12["r_3p"] + c23["r_3p"],
+        x_tr_mohm + c01["x_3p"] + c12["x_3p"] + c23["x_3p"],
+        r_tr_mohm + c01["r_1p"] + c12["r_1p"] + c23["r_1p"],
+        x_tr_mohm + c01["x_1p"] + c12["x_1p"] + c23["x_1p"],
+        u20_v=u20_v,
+        c_max=c_max,
+    )
+
+    ik3_n1, ik1_n1, ikref_n1 = icc_n1["ik3_ka"], icc_n1["ik1_ka"], icc_n1["ik_contraignant_ka"]
+    ik3_n2, ik1_n2, ikref_n2 = icc_n2["ik3_ka"], icc_n2["ik1_ka"], icc_n2["ik_contraignant_ka"]
+    ik3_n3, ik1_n3, ikref_n3 = icc_n3["ik3_ka"], icc_n3["ik1_ka"], icc_n3["ik_contraignant_ka"]
+
+    # Courant de référence retenu si ik3_ka externe n'est pas fourni
+    ik3_effectif = ik3_n1 if ik3_ka is None else float(ik3_ka)
+
+    # === 3. SÉLECTION DES 3 NIVEAUX ===
     tensions_dispo = []
     for r in regles_marque:
         t_lbl = _norm_ue_label(r.get("tension_label"))
@@ -954,32 +1229,34 @@ def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, i
     regles_1 = [r for r in regles_marque if _norm_ue_label(r.get("tension_label")) == tension_1]
     idx_def = tensions_triees.index(tension_defaut) if tension_defaut in tensions_triees else 0
 
-    c1, c2, c3 = st.columns(3, gap="medium")
-    with c1:
-        st.selectbox(
-            "Tension Ue (Disjoncteur 1)",
-            options=[tension_1],
-            index=0,
-            format_func=_fmt_ue_affichage,
-            disabled=True,
-            key="n3_ue_d1",
-        )
-    with c2:
-        tension_2 = st.selectbox(
-            "Tension Ue (Disjoncteur 2)",
-            options=tensions_triees,
-            index=idx_def,
-            format_func=_fmt_ue_affichage,
-            key="n3_ue_d2",
-        )
-    with c3:
-        tension_3 = st.selectbox(
-            "Tension Ue (Disjoncteur 3)",
-            options=tensions_triees,
-            index=idx_def,
-            format_func=_fmt_ue_affichage,
-            key="n3_ue_d3",
-        )
+    with st.container(border=True):
+        st.markdown("**Sélection des disjoncteurs**")
+        c1, c2, c3 = st.columns(3, gap="medium")
+        with c1:
+            st.selectbox(
+                "Tension Ue (Disjoncteur 1)",
+                options=[tension_1],
+                index=0,
+                format_func=_fmt_ue_affichage,
+                disabled=True,
+                key="n3_ue_d1",
+            )
+        with c2:
+            tension_2 = st.selectbox(
+                "Tension Ue (Disjoncteur 2)",
+                options=tensions_triees,
+                index=idx_def,
+                format_func=_fmt_ue_affichage,
+                key="n3_ue_d2",
+            )
+        with c3:
+            tension_3 = st.selectbox(
+                "Tension Ue (Disjoncteur 3)",
+                options=tensions_triees,
+                index=idx_def,
+                format_func=_fmt_ue_affichage,
+                key="n3_ue_d3",
+            )
 
     regles_2 = [r for r in regles_marque if _norm_ue_label(r.get("tension_label")) == tension_2]
     regles_3 = [r for r in regles_marque if _norm_ue_label(r.get("tension_label")) == tension_3]
@@ -989,23 +1266,26 @@ def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, i
     items_d3 = [_extraire_champs_bloc(r, "aval") for r in regles_3]
 
     with c1:
+        tableau_d1 = st.selectbox("Tableau / Localisation", ["TGBT", "TD1", "TD2"], index=0, key="n3_tab_d1")
         crit_d1 = _selectionner_appareil_cascade(items_d1, "1. Disjoncteur Amont", "n3_d1")
     with c2:
+        tableau_d2 = st.selectbox("Tableau / Localisation", ["TGBT", "TD1", "TD2"], index=1, key="n3_tab_d2")
         crit_d2 = _selectionner_appareil_cascade(items_d2, "2. Disjoncteur Intermédiaire", "n3_d2")
     with c3:
+        tableau_d3 = st.selectbox("Tableau / Localisation", ["TGBT", "TD1", "TD2"], index=2, key="n3_tab_d3")
         crit_d3 = _selectionner_appareil_cascade(items_d3, "3. Disjoncteur Aval", "n3_d3")
 
-    def _evaluer_paire(nom_paire: str, pool_regles: list, ue_label: str, crit_am, crit_av):
+    def _evaluer_paire(nom_paire: str, pool_regles: list, ue_label: str, crit_am, crit_av, ik_contrainte_ka: float):
         ue_aff = _fmt_ue_affichage(ue_label)
         if not crit_am or not crit_av:
-            return {"paire": nom_paire, "ue": ue_aff, "incomplet": True}
+            return {"paire": nom_paire, "ue": ue_aff, "incomplet": True, "ik_ref": ik_contrainte_ka}
         matches = [
             r for r in pool_regles
             if _bloc_correspond(_extraire_champs_bloc(r, "amont"), crit_am)
             and _bloc_correspond(_extraire_champs_bloc(r, "aval"), crit_av)
         ]
         if not matches:
-            return {"paire": nom_paire, "ue": ue_aff, "incomplet": False, "trouve": False}
+            return {"paire": nom_paire, "ue": ue_aff, "incomplet": False, "trouve": False, "ik_ref": ik_contrainte_ka}
 
         pdcs = [v for v in (_pdc_num(m) for m in matches) if v is not None]
         pdc_min = min(pdcs) if pdcs else None
@@ -1013,9 +1293,9 @@ def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, i
         pages = sorted({str(m.get("page") or m.get("page_code") or "").strip() for m in matches if m.get("page") or m.get("page_code")})
         page_txt = ", ".join(pages) if pages else ""
 
-        ok_ik3 = None
-        if ik3_ka is not None and pdc_min is not None:
-            ok_ik3 = pdc_min >= float(ik3_ka)
+        ok_ik = None
+        if pdc_min is not None:
+            ok_ik = pdc_min >= float(ik_contrainte_ka)
 
         return {
             "paire": nom_paire,
@@ -1025,7 +1305,8 @@ def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, i
             "nb": len(matches),
             "pdc_min": pdc_min,
             "pdc_max": pdc_max,
-            "ok_ik3": ok_ik3,
+            "ok_ik3": ok_ik,
+            "ik_ref": ik_contrainte_ka,
             "page": page_txt,
         }
 
@@ -1050,111 +1331,207 @@ def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, i
 
     def _render_card(titre: str, sous_titre: str, valeur: str, detail: str, statut: str = "neutre"):
         palette = {
-            "ok": ("#10b981", "rgba(16, 185, 129, 0.10)", "#34d399"),
-            "ko": ("#ef4444", "rgba(239, 68, 68, 0.12)", "#f87171"),
-            "warn": ("#f59e0b", "rgba(245, 158, 11, 0.10)", "#fbbf24"),
-            "neutre": ("#334155", "rgba(30, 41, 59, 0.65)", "#94a3b8"),
+            "ok": ("#10b981", "rgba(16, 185, 129, 0.09)", "#34d399", "rgba(16, 185, 129, 0.18)"),
+            "ko": ("#ef4444", "rgba(239, 68, 68, 0.10)", "#f87171", "rgba(239, 68, 68, 0.20)"),
+            "warn": ("#f59e0b", "rgba(245, 158, 11, 0.08)", "#fbbf24", "rgba(245, 158, 11, 0.16)"),
+            "neutre": ("#475569", "rgba(30, 41, 59, 0.55)", "#94a3b8", "rgba(148, 163, 184, 0.14)"),
         }
-        bord, fond, accent = palette.get(statut, palette["neutre"])
+        bord, fond, accent, badge_bg = palette.get(statut, palette["neutre"])
+        if " · " in detail:
+            p1, p2 = detail.split(" · ", 1)
+            detail_html = (
+                f'<div style="color:#cbd5e1;font-size:0.84rem;font-weight:500;">{p1}</div>'
+                f'<div style="color:{accent};font-size:0.84rem;font-weight:600;margin-top:3px;">{p2}</div>'
+            )
+        else:
+            detail_html = f'<div style="color:#cbd5e1;font-size:0.84rem;">{detail}</div>'
         st.markdown(
             f"""
             <div style="
-                border: 1px solid {bord};
+                border: 1px solid rgba(148, 163, 184, 0.16);
                 border-left: 4px solid {bord};
-                background: {fond};
-                border-radius: 10px;
+                background: linear-gradient(180deg, {fond} 0%, rgba(15, 23, 42, 0.85) 100%);
+                border-radius: 12px;
                 padding: 14px 16px;
-                min-height: 118px;
+                min-height: 132px;
                 display: flex;
                 flex-direction: column;
                 justify-content: space-between;
+                box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+                margin-bottom: 8px;
             ">
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                    <span style="font-weight:700; font-size:0.95rem; color:#f1f5f9;">{titre}</span>
-                    <span style="font-size:0.75rem; color:{accent}; font-weight:600;">{sous_titre}</span>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <span style="color:#f8fafc;font-weight:700;font-size:0.95rem;letter-spacing:0.01em;">{titre}</span>
+                    <span style="
+                        background:{badge_bg};
+                        color:{accent};
+                        border:1px solid {bord}55;
+                        border-radius:999px;
+                        padding:2px 9px;
+                        font-size:0.74rem;
+                        font-weight:600;
+                        white-space:nowrap;
+                    ">{sous_titre}</span>
                 </div>
-                <div style="font-size:1.35rem; font-weight:800; color:#ffffff; margin:6px 0 4px 0;">
+                <div style="color:#ffffff;font-weight:800;font-size:1.65rem;line-height:1.15;margin:10px 0 8px 0;">
                     {valeur}
                 </div>
-                <div style="font-size:0.82rem; color:#cbd5e1; line-height:1.35;">
-                    {detail}
+                <div style="border-top:1px solid rgba(148, 163, 184, 0.14);padding-top:8px;">
+                    {detail_html}
                 </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
+    # Contrainte aval retenue par niveau : max(Ik3, Ik1) au point considéré
+    ik_ref_n1 = ikref_n1 if ik3_ka is None else max(ikref_n1, float(ik3_ka))
     paires = [
-        _evaluer_paire("Paire 1 → 2", regles_2, tension_2, crit_d1, crit_d2),
-        _evaluer_paire("Paire 2 → 3", regles_3, tension_3, crit_d2, crit_d3),
-        _evaluer_paire("Paire 1 → 3", regles_3, tension_3, crit_d1, crit_d3),
+        _evaluer_paire("Paire 1 → 2", regles_2, tension_2, crit_d1, crit_d2, ikref_n2),
+        _evaluer_paire("Paire 2 → 3", regles_3, tension_3, crit_d2, crit_d3, ikref_n3),
+        _evaluer_paire("Paire 1 → 3", regles_3, tension_3, crit_d1, crit_d3, ikref_n3),
     ]
 
     # === BLOC 1 : BILAN PAR NIVEAU (ALIGNÉ) ===
     st.markdown("---")
-    st.markdown("#### Bilan par niveau (PdC retenu)")
+
+    _loc = locals()
+    _sn = float(_loc.get("sn_kva", 1000.0) or 1000.0)
+    _ucc = float(_loc.get("ucc_pct", 5.0) or 5.0)
+    _u20 = float(_loc.get("u20_v", 400.0) or 400.0)
+    _i2n = float(_loc.get("i2n_a", (_sn * 1000.0) / (1.7320508 * max(_u20, 1.0))) or 0.0)
+    _t1 = _loc.get("tableau_d1", "TGBT")
+    _t2 = _loc.get("tableau_d2", "TD1")
+    _t3 = _loc.get("tableau_d3", "TD2")
+    _ik3_1 = float(_loc.get("ik3_1", _loc.get("ik3_n1", _loc.get("ik3_tgbt", 0.0))) or 0.0)
+    _ik1_1 = min(float(_loc.get("ik1_1", _loc.get("ik1_n1", _loc.get("ik1_tgbt", _ik3_1 * 0.95))) or 0.0), _ik3_1)
+    _ik3_2 = float(_loc.get("ik3_2", _loc.get("ik3_n2", _loc.get("ik3_td1", 0.0))) or 0.0)
+    _ik1_2 = min(float(_loc.get("ik1_2", _loc.get("ik1_n2", _loc.get("ik1_td1", _ik3_2 * 0.95))) or 0.0), _ik3_2)
+    _ik3_3 = float(_loc.get("ik3_3", _loc.get("ik3_n3", _loc.get("ik3_td2", 0.0))) or 0.0)
+    _ik1_3 = min(float(_loc.get("ik1_3", _loc.get("ik1_n3", _loc.get("ik1_td2", _ik3_3 * 0.95))) or 0.0), _ik3_3)
+    import streamlit.components.v1 as _stc
+    _avec_tr = bool(_loc.get("avec_transfo", True))
+    _avec_td1 = bool(_loc.get("avec_td1", True))
+    _avec_td2 = bool(_loc.get("avec_td2", True)) and _avec_td1
+    _svg_parts = []
+    _x = 12
+    if _avec_tr:
+        _svg_parts.append(f'<rect x="{_x}" y="16" width="175" height="138" rx="10" fill="#0b1220" stroke="#38bdf8" stroke-width="2"/>')
+        _svg_parts.append(f'<text x="{_x+87}" y="38" text-anchor="middle" fill="#7dd3fc" font-size="12" font-weight="700">TRANSFO HTA/BT</text>')
+        _svg_parts.append(f'<circle cx="{_x+87}" cy="72" r="15" fill="none" stroke="#94a3b8" stroke-width="2"/>')
+        _svg_parts.append(f'<circle cx="{_x+87}" cy="88" r="15" fill="none" stroke="#38bdf8" stroke-width="2"/>')
+        _svg_parts.append(f'<text x="{_x+87}" y="124" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">{_sn:g} kVA · ucc {_ucc:g}%</text>')
+        _svg_parts.append(f'<text x="{_x+87}" y="142" text-anchor="middle" fill="#94a3b8" font-size="11.5">{_i2n:.0f} A · {_u20:g} V</text>')
+        _x += 175
+        _svg_parts.append(f'<line x1="{_x}" y1="85" x2="{_x+66}" y2="85" stroke="#475569" stroke-width="2.5"/>')
+        _svg_parts.append(f'<text x="{_x+33}" y="72" text-anchor="middle" fill="#94a3b8" font-size="10.5">Transfo→{_t1}</text>')
+        _x += 66
+    else:
+        _ik3_tps = float(_loc.get("ik3_source_tps_ka", 20.0) or 20.0)
+        _svg_parts.append(f'<rect x="{_x}" y="16" width="175" height="138" rx="10" fill="#0b1220" stroke="#38bdf8" stroke-width="2"/>')
+        _svg_parts.append(f'<text x="{_x+87}" y="42" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="700">TARIF PUISS.</text>')
+        _svg_parts.append(f'<text x="{_x+87}" y="58" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="700">SURVEILLÉE</text>')
+        _svg_parts.append(f'<text x="{_x+87}" y="96" text-anchor="middle" fill="#f8fafc" font-size="15" font-weight="800">Ik3 : {_ik3_tps:g} kA</text>')
+        _svg_parts.append(f'<text x="{_x+87}" y="124" text-anchor="middle" fill="#94a3b8" font-size="11.5">Source réseau · {_u20:g} V</text>')
+        _x += 175
+        _svg_parts.append(f'<line x1="{_x}" y1="85" x2="{_x+66}" y2="85" stroke="#475569" stroke-width="2.5"/>')
+        _svg_parts.append(f'<text x="{_x+33}" y="72" text-anchor="middle" fill="#94a3b8" font-size="10.5">Source→{_t1}</text>')
+        _x += 66
+    # Armoire 1 (TGBT)
+    _svg_parts.append(f'<rect x="{_x}" y="16" width="212" height="138" rx="10" fill="#0b1220" stroke="#22c55e" stroke-width="2"/>')
+    _svg_parts.append(f'<text x="{_x+106}" y="38" text-anchor="middle" fill="#86efac" font-size="12.5" font-weight="700">{_t1}</text>')
+    _svg_parts.append(f'<text x="{_x+106}" y="78" text-anchor="middle" fill="#f8fafc" font-size="15.5" font-weight="800">Ik3 : {_ik3_1:.2f} kA</text>')
+    _svg_parts.append(f'<text x="{_x+106}" y="108" text-anchor="middle" fill="#fbbf24" font-size="14.5" font-weight="700">Ik1 : {_ik1_1:.2f} kA</text>')
+    _x += 212
+    if _avec_td1:
+        _svg_parts.append(f'<line x1="{_x}" y1="85" x2="{_x+60}" y2="85" stroke="#475569" stroke-width="2.5"/>')
+        _svg_parts.append(f'<text x="{_x+30}" y="72" text-anchor="middle" fill="#94a3b8" font-size="10.5">{_t1}→{_t2}</text>')
+        _x += 60
+        _svg_parts.append(f'<rect x="{_x}" y="16" width="212" height="138" rx="10" fill="#0b1220" stroke="#a78bfa" stroke-width="2"/>')
+        _svg_parts.append(f'<text x="{_x+106}" y="38" text-anchor="middle" fill="#ddd6fe" font-size="12.5" font-weight="700">{_t2}</text>')
+        _svg_parts.append(f'<text x="{_x+106}" y="78" text-anchor="middle" fill="#f8fafc" font-size="15.5" font-weight="800">Ik3 : {_ik3_2:.2f} kA</text>')
+        _svg_parts.append(f'<text x="{_x+106}" y="108" text-anchor="middle" fill="#fbbf24" font-size="14.5" font-weight="700">Ik1 : {_ik1_2:.2f} kA</text>')
+        _x += 212
+    if _avec_td2:
+        _svg_parts.append(f'<line x1="{_x}" y1="85" x2="{_x+56}" y2="85" stroke="#475569" stroke-width="2.5"/>')
+        _svg_parts.append(f'<text x="{_x+28}" y="72" text-anchor="middle" fill="#94a3b8" font-size="10.5">{_t2}→{_t3}</text>')
+        _x += 56
+        _svg_parts.append(f'<rect x="{_x}" y="16" width="178" height="138" rx="10" fill="#0b1220" stroke="#fb923c" stroke-width="2"/>')
+        _svg_parts.append(f'<text x="{_x+89}" y="38" text-anchor="middle" fill="#fdba74" font-size="12.5" font-weight="700">{_t3}</text>')
+        _svg_parts.append(f'<text x="{_x+89}" y="78" text-anchor="middle" fill="#f8fafc" font-size="15" font-weight="800">Ik3 : {_ik3_3:.2f} kA</text>')
+        _svg_parts.append(f'<text x="{_x+89}" y="108" text-anchor="middle" fill="#fbbf24" font-size="14" font-weight="700">Ik1 : {_ik1_3:.2f} kA</text>')
+        _x += 178
+    _vw = max(_x + 12, 460)
+    _svg_html = (
+        '<div style="background:#060a13;border:1px solid #1e293b;border-radius:12px;padding:12px 14px;font-family:system-ui,-apple-system,sans-serif;">'
+        f'<svg viewBox="0 0 {_vw} 178" width="100%" style="max-width:100%;display:block;">'
+        + "".join(_svg_parts)
+        + '</svg></div>'
+    )
+    with _visuel_slot:
+        _stc.html(_svg_html, height=265, scrolling=False)
+
+    st.markdown("#### Bilan par niveau (PdC retenu & Icc aval)")
     b1, b2, b3 = st.columns(3, gap="medium")
 
-    # Niveau 1
     with b1:
         icu1_min, icu1_txt = _icu_natif_info(regles_1, ("amont",), crit_d1)
+        icc_txt1 = f"Ik3={ik3_n1:.1f} / Ik1={ik1_n1:.1f} kA" + (f" | PdC natif : {icu1_txt}" if crit_d1 and icu1_txt != "—" else "")
         if not crit_d1:
-            _render_card("Niveau 1 (Amont)", _fmt_ue_affichage(tension_1), "—", "Sélectionnez une gamme", "neutre")
+            _render_card("TGBT (Niveau 1)", _fmt_ue_affichage(tension_1), "—", f"{icc_txt1} · Sélectionnez une gamme", "neutre")
         else:
             st1 = "neutre"
-            det1 = "Icu natif (sans filiation amont)"
-            if ik3_ka is not None and icu1_min is not None:
-                ok1 = icu1_min >= float(ik3_ka)
+            det1 = f"{icc_txt1} · Icu natif"
+            if icu1_min is not None:
+                ok1 = icu1_min >= ik_ref_n1
                 st1 = "ok" if ok1 else "ko"
-                det1 = f"Icu natif · {'✅ OK' if ok1 else '❌ Insuffisant'} face à Ik3 = {ik3_ka} kA"
-            _render_card("Niveau 1 (Amont)", _fmt_ue_affichage(tension_1), icu1_txt, det1, st1)
+                det1 = f"{icc_txt1} · {'✅ OK' if ok1 else '❌ Insuffisant'} (ref {ik_ref_n1:.1f} kA)"
+            _render_card("TGBT (Niveau 1)", _fmt_ue_affichage(tension_1), icu1_txt, det1, st1)
 
-    # Niveau 2
     with b2:
         icu2_min, icu2_txt = _icu_natif_info(regles_2, ("aval", "amont"), crit_d2)
+        icc_txt2 = f"Ik3={ik3_n2:.1f} / Ik1={ik1_n2:.1f} kA" + (f" | PdC natif : {icu2_txt}" if crit_d2 and icu2_txt != "—" else "")
         p12 = paires[0]
         if not crit_d2:
-            _render_card("Niveau 2 (Intermédiaire)", _fmt_ue_affichage(tension_2), "—", "Sélectionnez une gamme", "neutre")
+            _render_card("TD1 (Niveau 2)", _fmt_ue_affichage(tension_2), "—", f"{icc_txt2} · Sélectionnez une gamme", "neutre")
         elif p12.get("trouve") and p12.get("pdc_min") is not None:
             p_min, p_max = p12["pdc_min"], p12["pdc_max"]
             val_txt = f"{p_min:g} kA" if p_min == p_max else f"{p_min:g}–{p_max:g} kA"
             st2 = "ok" if p12["ok_ik3"] is True else ("ko" if p12["ok_ik3"] is False else "neutre")
-            ik_txt = "" if ik3_ka is None else (f" · {'✅ OK' if p12['ok_ik3'] else '❌ Insuffisant'} (Ik3 {ik3_ka} kA)")
-            nat_txt = f" · Natif : {icu2_txt}" if icu2_txt != "—" else ""
-            _render_card("Niveau 2 (Intermédiaire)", "Filiation 1→2", val_txt, f"PdC renforcé{ik_txt}{nat_txt}", st2)
+            det2 = f"{icc_txt2} · {'✅ OK' if p12['ok_ik3'] else '❌ Insuffisant'} (ref {ikref_n2:.1f} kA)"
+            _render_card("TD1 (Niveau 2)", "Filiation 1→2", val_txt, det2, st2)
         else:
             st2 = "neutre"
-            det2 = "Icu natif (pas de filiation 1→2)"
-            if ik3_ka is not None and icu2_min is not None:
-                ok2 = icu2_min >= float(ik3_ka)
+            det2 = f"{icc_txt2} · Icu natif"
+            if icu2_min is not None:
+                ok2 = icu2_min >= ikref_n2
                 st2 = "ok" if ok2 else "ko"
-                det2 = f"Icu natif · {'✅ OK' if ok2 else '❌ Insuffisant'} face à Ik3 = {ik3_ka} kA"
-            _render_card("Niveau 2 (Intermédiaire)", _fmt_ue_affichage(tension_2), icu2_txt, det2, st2)
+                det2 = f"{icc_txt2} · {'✅ OK' if ok2 else '❌ Insuffisant'} (ref {ikref_n2:.1f} kA)"
+            _render_card("TD1 (Niveau 2)", _fmt_ue_affichage(tension_2), icu2_txt, det2, st2)
 
-    # Niveau 3
     with b3:
         icu3_min, icu3_txt = _icu_natif_info(regles_3, ("aval",), crit_d3)
+        icc_txt3 = f"Ik3={ik3_n3:.1f} / Ik1={ik1_n3:.1f} kA" + (f" | PdC natif : {icu3_txt}" if crit_d3 and icu3_txt != "—" else "")
         candidats = []
         for label_src, pr in (("2→3", paires[1]), ("1→3", paires[2])):
             if pr.get("trouve") and pr.get("pdc_min") is not None:
                 candidats.append((pr["pdc_min"], pr["pdc_max"], label_src, pr["ok_ik3"]))
         if not crit_d3:
-            _render_card("Niveau 3 (Aval)", _fmt_ue_affichage(tension_3), "—", "Sélectionnez une gamme", "neutre")
+            _render_card("TD2 (Niveau 3)", _fmt_ue_affichage(tension_3), "—", f"{icc_txt3} · Sélectionnez une gamme", "neutre")
         elif candidats:
             best_min, best_max, best_src, best_ok = max(candidats, key=lambda x: x[0])
             val_txt = f"{best_min:g} kA" if best_min == best_max else f"{best_min:g}–{best_max:g} kA"
             st3 = "ok" if best_ok is True else ("ko" if best_ok is False else "neutre")
-            ik_txt = "" if ik3_ka is None else (f" · {'✅ OK' if best_ok else '❌ Insuffisant'} (Ik3 {ik3_ka} kA)")
-            nat_txt = f" · Natif : {icu3_txt}" if icu3_txt != "—" else ""
-            _render_card("Niveau 3 (Aval)", f"Filiation {best_src}", val_txt, f"PdC renforcé{ik_txt}{nat_txt}", st3)
+            det3 = f"{icc_txt3} · {'✅ OK' if best_ok else '❌ Insuffisant'} (ref {ikref_n3:.1f} kA)"
+            _render_card("TD2 (Niveau 3)", f"Filiation {best_src}", val_txt, det3, st3)
         else:
             st3 = "neutre"
-            det3 = "Icu natif (pas de filiation)"
-            if ik3_ka is not None and icu3_min is not None:
-                ok3 = icu3_min >= float(ik3_ka)
+            det3 = f"{icc_txt3} · Icu natif"
+            if icu3_min is not None:
+                ok3 = icu3_min >= ikref_n3
                 st3 = "ok" if ok3 else "ko"
-                det3 = f"Icu natif · {'✅ OK' if ok3 else '❌ Insuffisant'} face à Ik3 = {ik3_ka} kA"
-            _render_card("Niveau 3 (Aval)", _fmt_ue_affichage(tension_3), icu3_txt, det3, st3)
+                det3 = f"{icc_txt3} · {'✅ OK' if ok3 else '❌ Insuffisant'} (ref {ikref_n3:.1f} kA)"
+            _render_card("TD2 (Niveau 3)", _fmt_ue_affichage(tension_3), icu3_txt, det3, st3)
 
     # === BLOC 2 : DÉTAIL DES 3 PAIRES ===
     st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
@@ -1162,10 +1539,11 @@ def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, i
     cols = st.columns(3, gap="medium")
     for idx, res in enumerate(paires):
         with cols[idx]:
+            ik_ref_p = res.get("ik_ref", ik3_effectif)
             if res.get("incomplet"):
-                _render_card(res["paire"], res["ue"], "—", "Sélectionnez les gammes pour vérifier.", "neutre")
+                _render_card(res["paire"], res["ue"], "—", f"Ref aval : {ik_ref_p:.1f} kA · Sélectionnez les gammes.", "neutre")
             elif not res.get("trouve"):
-                _render_card(res["paire"], res["ue"], "Non répertoriée", "Aucune filiation dans les tableaux.", "warn")
+                _render_card(res["paire"], res["ue"], "Non répertoriée", f"Ref aval : {ik_ref_p:.1f} kA · Aucune filiation.", "warn")
             else:
                 p_min, p_max = res["pdc_min"], res["pdc_max"]
                 if p_min is None:
@@ -1176,14 +1554,12 @@ def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, i
                     pdc_txt = f"{p_min:g} à {p_max:g} kA"
 
                 page_part = f" · Page {res['page']}" if res.get("page") else ""
-                if ik3_ka is None:
-                    _render_card(res["paire"], res["ue"], pdc_txt, f"Ik3 non renseigné{page_part}", "neutre")
-                elif res["ok_ik3"]:
-                    marge = p_min - float(ik3_ka)
-                    _render_card(res["paire"], f"{res['ue']} · OK", pdc_txt, f"≥ {ik3_ka} kA (marge +{marge:g} kA){page_part}", "ok")
+                if res["ok_ik3"]:
+                    marge = p_min - ik_ref_p
+                    _render_card(res["paire"], f"{res['ue']} · OK", pdc_txt, f"≥ {ik_ref_p:.1f} kA (marge +{marge:.1f} kA){page_part}", "ok")
                 else:
-                    ecart = float(ik3_ka) - p_min
-                    _render_card(res["paire"], f"{res['ue']} · HORS PDC", pdc_txt, f"< {ik3_ka} kA (manque {ecart:g} kA){page_part}", "ko")
+                    ecart = ik_ref_p - p_min
+                    _render_card(res["paire"], f"{res['ue']} · HORS PDC", pdc_txt, f"< {ik_ref_p:.1f} kA (manque {ecart:.1f} kA){page_part}", "ko")
 
 def main() -> None:
     regles = charger_regles()
