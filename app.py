@@ -923,19 +923,19 @@ def _selectionner_appareil_cascade(items: list, titre: str, prefix: str, autoris
                 criteres["pole"] = pole_sel
                 pool = [it for it in pool if it.get("pole") == pole_sel]
 
-    perfs = sorted({it["perf"] for it in pool if it["perf"]}, key=_cle_tri_naturel)
-    if len(perfs) >= 2:
-        perf = _selectbox_optionnel("Niveau de coupure", perfs, key=f"{prefix}_perf")
-        if perf:
-            criteres["perf"] = perf
-            pool = [it for it in pool if it["perf"] == perf]
-
     decls = sorted({it["declencheur"] for it in pool if it["declencheur"]}, key=_cle_tri_naturel)
     if len(decls) >= 2:
         decl = _selectbox_optionnel("Déclencheur", decls, key=f"{prefix}_decl")
         if decl:
             criteres["declencheur"] = decl
             pool = [it for it in pool if it["declencheur"] == decl]
+
+    perfs = sorted({it["perf"] for it in pool if it["perf"]}, key=_cle_tri_naturel)
+    if len(perfs) >= 2:
+        perf = _selectbox_optionnel("Niveau de coupure", perfs, key=f"{prefix}_perf")
+        if perf:
+            criteres["perf"] = perf
+            pool = [it for it in pool if it["perf"] == perf]
 
     courbes = sorted({it["courbe"] for it in pool if it["courbe"]}, key=_cle_tri_naturel)
     if len(courbes) >= 2:
