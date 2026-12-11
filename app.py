@@ -652,7 +652,7 @@ def _dossiers_pdf_pour_fabricant(fabricant: Optional[str] = None) -> List[Path]:
                 dossiers.append(d)
     if DOSSIER_PDF.exists() and DOSSIER_PDF not in dossiers:
         dossiers.append(DOSSIER_PDF)
-    for d in [BASE_DIR / "Schneider" / "pages_pdf", BASE_DIR / "Legrand" / "pages_pdf", BASE_DIR / "Hager" / "pages_pdf", BASE_DIR / "pages_pdf"]:
+    for d in [BASE_DIR / "Schneider" / "pages_pdf", BASE_DIR / "Legrand" / "pages_pdf", BASE_DIR / "Hager" / "pages_pdf", BASE_DIR / "ABB" / "pages_pdf", BASE_DIR / "pages_pdf"]:
         if d.exists() and d.is_dir() and d not in dossiers:
             dossiers.append(d)
     return dossiers
@@ -1915,7 +1915,7 @@ def main() -> None:
                     else ["400-415 V", "400-415", "400-415 V CA"]
                     if "legrand" in m_low
                     else ["400/415 V", "400-415 V", "400/415", "400-415", "400 V"]
-                    if "hager" in m_low
+                    if ("hager" in m_low or "abb" in m_low)
                     else []
                 )
                 ue_choisie_def = next((u for u in cibles_ue if u in _ue_options), None)
@@ -1926,7 +1926,7 @@ def main() -> None:
                         else "400-415"
                         if "legrand" in m_low
                         else "400"
-                        if "hager" in m_low
+                        if ("hager" in m_low or "abb" in m_low)
                         else ""
                     )
                     if mot_cle:
@@ -2075,7 +2075,7 @@ def main() -> None:
             {str(r.get("amont", {}).get("courbe")).strip() for r in pool_am_3 if r.get("amont", {}).get("courbe")},
             key=_cle_tri_naturel,
         )
-        if marque_choisie == "Hager" and len(courbes_am) == 1:
+        if marque_choisie in ("Hager", "ABB") and len(courbes_am) == 1:
             courbe_am = courbes_am[0]
             st.selectbox("Courbe", options=[courbe_am], index=0, disabled=True, key="am_courbe_lock")
         elif courbes_am:
@@ -2099,7 +2099,7 @@ def main() -> None:
             calibres_am = [x for x in calibres_am if x and x != "—"]
             if len(calibres_am) >= 2:
                 calibre_am = _selectbox_optionnel("Calibre (In)", calibres_am, key="am_calibre")
-            elif marque_choisie == "Hager" and len(calibres_am) == 1:
+            elif marque_choisie in ("Hager", "ABB") and len(calibres_am) == 1:
                 calibre_am = calibres_am[0]
                 st.selectbox("Calibre (In)", options=[calibre_am], index=0, disabled=True, key="am_calibre_lock")
 
@@ -2198,7 +2198,7 @@ def main() -> None:
             r for r in pool_av_1 if pole_av is None or str(r.get("aval", {}).get("pole") or "").strip() == pole_av
         ]
 
-        if marque_choisie == "Hager":
+        if marque_choisie in ("Hager", "ABB"):
             courbe_av = None
             lettres_av = []
             lettre_av = None
