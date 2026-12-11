@@ -68,11 +68,11 @@ def _afficher_carte_filiation_visuelle(resultats, ik3_ka=None):
         if delta >= 0:
             v_cls = "ok"
             v_pill = '<span class="verdict-pill ok">✓ CONFORME</span>'
-            v_margin = f"Ik3 = {ik3_f:g} kA · marge +{delta:g} kA"
+            v_margin = f"Ik3 = {ik3_f:g} kA"
         else:
             v_cls = "ko"
             v_pill = '<span class="verdict-pill ko">✕ NON CONFORME</span>'
-            v_margin = f"Ik3 = {ik3_f:g} kA · dépassement de {abs(delta):g} kA"
+            v_margin = f"Ik3 = {ik3_f:g} kA"
 
     am_meta_parts = []
     if in_am != "—":
@@ -652,7 +652,7 @@ def _dossiers_pdf_pour_fabricant(fabricant: Optional[str] = None) -> List[Path]:
                 dossiers.append(d)
     if DOSSIER_PDF.exists() and DOSSIER_PDF not in dossiers:
         dossiers.append(DOSSIER_PDF)
-    for d in [BASE_DIR / "Schneider" / "pages_pdf", BASE_DIR / "Legrand" / "pages_pdf", BASE_DIR / "pages_pdf"]:
+    for d in [BASE_DIR / "Schneider" / "pages_pdf", BASE_DIR / "Legrand" / "pages_pdf", BASE_DIR / "Hager" / "pages_pdf", BASE_DIR / "pages_pdf"]:
         if d.exists() and d.is_dir() and d not in dossiers:
             dossiers.append(d)
     return dossiers
@@ -1448,13 +1448,13 @@ def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, i
                 _marge = _pdc_v - _ref_v
                 if _marge < 0:
                     _bar_col = "#ef4444"
-                    _marge_txt = f"Déficit {_marge:.1f} kA"
+                    _marge_txt = ""
                 elif _ratio >= 85.0:
                     _bar_col = "#f59e0b"
-                    _marge_txt = f"Marge +{_marge:.1f} kA"
+                    _marge_txt = ""
                 else:
                     _bar_col = "#10b981"
-                    _marge_txt = f"Marge +{_marge:.1f} kA"
+                    _marge_txt = ""
                 gauge_html = (
                     f'<div style="margin:6px 0 10px 0;">'
                     f'  <div style="display:flex;justify-content:space-between;font-size:0.74rem;color:#94a3b8;margin-bottom:4px;font-variant-numeric:tabular-nums;">'
@@ -1777,13 +1777,13 @@ def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, i
                     marge = p_min - ik_ref_p
                     if marge < 0:
                         bar_col = "#ef4444"
-                        marge_txt = f"Déficit {marge:.1f} kA"
+                        marge_txt = ""
                     elif ratio >= 85.0:
                         bar_col = "#f59e0b"
-                        marge_txt = f"Marge +{marge:.1f} kA"
+                        marge_txt = ""
                     else:
                         bar_col = "#10b981"
-                        marge_txt = f"Marge +{marge:.1f} kA"
+                        marge_txt = ""
                     gauge_html = (
                         f'<div style="margin:6px 0 10px 0;">'
                         f'<div style="display:flex;justify-content:space-between;font-size:0.74rem;color:#94a3b8;margin-bottom:4px;font-variant-numeric:tabular-nums;">'
@@ -1914,11 +1914,21 @@ def main() -> None:
                     if "schneider" in m_low
                     else ["400-415 V", "400-415", "400-415 V CA"]
                     if "legrand" in m_low
+                    else ["400/415 V", "400-415 V", "400/415", "400-415", "400 V"]
+                    if "hager" in m_low
                     else []
                 )
                 ue_choisie_def = next((u for u in cibles_ue if u in _ue_options), None)
                 if ue_choisie_def is None:
-                    mot_cle = "380-415" if "schneider" in m_low else ("400-415" if "legrand" in m_low else "")
+                    mot_cle = (
+                        "380-415"
+                        if "schneider" in m_low
+                        else "400-415"
+                        if "legrand" in m_low
+                        else "400"
+                        if "hager" in m_low
+                        else ""
+                    )
                     if mot_cle:
                         ue_choisie_def = next((u for u in _ue_options if u != UE_PLACEHOLDER and mot_cle in u), None)
                 if ue_choisie_def:
@@ -2016,33 +2026,59 @@ def main() -> None:
 
         perf_am = None
         perfs_am = []
-        if gamme_am is not None and (pole_am is not None or len(poles_am) < 2):
-            perfs_am = sorted({r.get("amont", {}).get("perf") for r in pool_am_1p if r.get("amont", {}).get("perf")}, key=_cle_tri_naturel)
-            if len(perfs_am) >= 2:
-                perf_am = _selectbox_optionnel("Niveau de coupure", perfs_am, key="am_perf")
-
-        pool_am_2 = [r for r in pool_am_1p if perf_am is None or r.get("amont", {}).get("perf") == perf_am]
-
         decl_am = None
         decl_am_opts = []
-        if gamme_am is not None and (perf_am is not None or len(perfs_am) < 2):
-            decl_am_opts = sorted(
-                {_norm_decl_amont(r.get("amont", {}).get("declencheur")) for r in pool_am_2 if _norm_decl_amont(r.get("amont", {}).get("declencheur"))},
-                key=_cle_tri_naturel,
-            )
-            if len(decl_am_opts) >= 2:
-                decl_am = _selectbox_optionnel("Déclencheur", decl_am_opts, key="am_decl")
+        if marque_choisie == "Hager":
+            if gamme_am is not None and (pole_am is not None or len(poles_am) < 2):
+                decl_am_opts = sorted(
+                    {_norm_decl_amont(r.get("amont", {}).get("declencheur")) for r in pool_am_1p if _norm_decl_amont(r.get("amont", {}).get("declencheur"))},
+                    key=_cle_tri_naturel,
+                )
+                if len(decl_am_opts) == 1:
+                    decl_am = decl_am_opts[0]
+                    st.selectbox("Déclencheur", options=[decl_am], index=0, disabled=True, key="am_decl_lock")
+                elif len(decl_am_opts) >= 2:
+                    decl_am = _selectbox_optionnel("Déclencheur", decl_am_opts, key="am_decl")
 
-        pool_am_3 = [
-            r for r in pool_am_2 if decl_am is None or _norm_decl_amont(r.get("amont", {}).get("declencheur")) == decl_am
-        ]
+            pool_am_2 = [
+                r for r in pool_am_1p if decl_am is None or _norm_decl_amont(r.get("amont", {}).get("declencheur")) == decl_am
+            ]
+
+            if gamme_am is not None and (pole_am is not None or len(poles_am) < 2):
+                perfs_am = sorted({r.get("amont", {}).get("perf") for r in pool_am_2 if r.get("amont", {}).get("perf")}, key=_cle_tri_naturel)
+                if len(perfs_am) >= 2:
+                    perf_am = _selectbox_optionnel("Niveau de coupure", perfs_am, key="am_perf")
+
+            pool_am_3 = [r for r in pool_am_2 if perf_am is None or r.get("amont", {}).get("perf") == perf_am]
+        else:
+            if gamme_am is not None and (pole_am is not None or len(poles_am) < 2):
+                perfs_am = sorted({r.get("amont", {}).get("perf") for r in pool_am_1p if r.get("amont", {}).get("perf")}, key=_cle_tri_naturel)
+                if len(perfs_am) >= 2:
+                    perf_am = _selectbox_optionnel("Niveau de coupure", perfs_am, key="am_perf")
+
+            pool_am_2 = [r for r in pool_am_1p if perf_am is None or r.get("amont", {}).get("perf") == perf_am]
+
+            if gamme_am is not None and (perf_am is not None or len(perfs_am) < 2):
+                decl_am_opts = sorted(
+                    {_norm_decl_amont(r.get("amont", {}).get("declencheur")) for r in pool_am_2 if _norm_decl_amont(r.get("amont", {}).get("declencheur"))},
+                    key=_cle_tri_naturel,
+                )
+                if len(decl_am_opts) >= 2:
+                    decl_am = _selectbox_optionnel("Déclencheur", decl_am_opts, key="am_decl")
+
+            pool_am_3 = [
+                r for r in pool_am_2 if decl_am is None or _norm_decl_amont(r.get("amont", {}).get("declencheur")) == decl_am
+            ]
 
         courbe_am = None
         courbes_am = sorted(
             {str(r.get("amont", {}).get("courbe")).strip() for r in pool_am_3 if r.get("amont", {}).get("courbe")},
             key=_cle_tri_naturel,
         )
-        if courbes_am:
+        if marque_choisie == "Hager" and len(courbes_am) == 1:
+            courbe_am = courbes_am[0]
+            st.selectbox("Courbe", options=[courbe_am], index=0, disabled=True, key="am_courbe_lock")
+        elif courbes_am:
             courbe_am = _selectbox_optionnel("Courbe", courbes_am, key="am_courbe")
 
         pool_am_3b = [
@@ -2063,6 +2099,9 @@ def main() -> None:
             calibres_am = [x for x in calibres_am if x and x != "—"]
             if len(calibres_am) >= 2:
                 calibre_am = _selectbox_optionnel("Calibre (In)", calibres_am, key="am_calibre")
+            elif marque_choisie == "Hager" and len(calibres_am) == 1:
+                calibre_am = calibres_am[0]
+                st.selectbox("Calibre (In)", options=[calibre_am], index=0, disabled=True, key="am_calibre_lock")
 
         pool_am_4 = [
             r for r in pool_am_3b if calibre_am is None or _fmt_calibre_amont(r.get("amont", {})) == calibre_am
@@ -2102,7 +2141,36 @@ def main() -> None:
             key="av_afficher_tous",
             help="Activé : liste tous les disjoncteurs aval du fabricant (même sans filiation avec l'amont).",
         )
-        pool_av_amont = regles_filtrees_base if afficher_tous_av else pool_am_5
+        if afficher_tous_av:
+            pool_av_amont = list(regles_filtrees_base)
+            if marque_choisie == "Hager":
+                vus_av = {
+                    (
+                        r.get("aval", {}).get("gamme"),
+                        r.get("aval", {}).get("perf"),
+                        r.get("aval", {}).get("declencheur"),
+                    )
+                    for r in regles_filtrees_base
+                }
+                for r in regles_filtrees_base:
+                    am = r.get("amont", {})
+                    cle = (am.get("gamme"), am.get("perf"), am.get("declencheur"))
+                    if cle[0] and cle not in vus_av:
+                        vus_av.add(cle)
+                        pool_av_amont.append({
+                            "fabricant": "Hager",
+                            "tension_label": r.get("tension_label"),
+                            "amont": {},
+                            "aval": {
+                                "gamme": am.get("gamme"),
+                                "perf": am.get("perf"),
+                                "declencheur": am.get("declencheur"),
+                                "icu_natif_ka": am.get("icu_ka"),
+                            },
+                            "pdc_filiation_ka": None,
+                        })
+        else:
+            pool_av_amont = pool_am_5
         gammes_av_base = sorted(
             {_gamme_aval_sans_lettre(r) for r in pool_av_amont if _gamme_aval_sans_lettre(r)},
             key=_cle_tri_naturel,
@@ -2130,41 +2198,86 @@ def main() -> None:
             r for r in pool_av_1 if pole_av is None or str(r.get("aval", {}).get("pole") or "").strip() == pole_av
         ]
 
-        if gamme_av_base is not None and (pole_av is not None or len(poles_av) < 2):
-            if marque_choisie == "Legrand":
-                lettres_av = []
-                lettre_av = None
-                courbes_av = sorted(
-                    {str(r.get("aval", {}).get("courbe")).strip() for r in pool_av_1p if r.get("aval", {}).get("courbe")},
-                    key=_cle_tri_naturel,
-                )
-                courbe_av = _selectbox_optionnel("Courbe", courbes_av, key="av_courbe") if courbes_av else None
-            else:
-                courbe_av = None
-                lettres_av = sorted(
-                    {r.get("aval", {}).get("perf") for r in pool_av_1p if r.get("aval", {}).get("perf")},
-                    key=_cle_tri_naturel,
-                )
-                lettre_av = _selectbox_optionnel("Niveau de coupure", lettres_av, key="av_lettre")
-        else:
+        if marque_choisie == "Hager":
+            courbe_av = None
             lettres_av = []
             lettre_av = None
-            courbe_av = None
-
-        pool_av_1b = [
-            r
-            for r in pool_av_1
-            if (lettre_av is None or r.get("aval", {}).get("perf") == lettre_av)
-            and (courbe_av is None or str(r.get("aval", {}).get("courbe")).strip() == courbe_av)
-        ]
-
-        if lettre_av is not None or courbe_av is not None or (marque_choisie == "Legrand" and gamme_av_base is not None):
-            decls_av = sorted(_options_decl_aval_pertinentes(pool_av_1b), key=_cle_tri_naturel)
-            decl_av = _selectbox_optionnel("Déclencheur", decls_av, key="av_decl") if decls_av else None
-        else:
             decl_av = None
+            if gamme_av_base is not None and (pole_av is not None or len(poles_av) < 2):
+                decls_av = sorted(
+                    {
+                        str(r.get("aval", {}).get("declencheur") or "").strip()
+                        for r in pool_av_1p
+                        if str(r.get("aval", {}).get("declencheur") or "").strip()
+                    },
+                    key=_cle_tri_naturel,
+                )
+                if len(decls_av) == 1:
+                    decl_av = decls_av[0]
+                    st.selectbox("Déclencheur", options=[decl_av], index=0, disabled=True, key="av_decl_lock")
+                elif len(decls_av) >= 2:
+                    decl_av = _selectbox_optionnel("Déclencheur", decls_av, key="av_decl")
+                pool_av_1b = [r for r in pool_av_1p if decl_av is None or r.get("aval", {}).get("declencheur") == decl_av]
+                if decl_av is not None or not decls_av:
+                    lettres_av = sorted(
+                        {r.get("aval", {}).get("perf") for r in pool_av_1b if r.get("aval", {}).get("perf")},
+                        key=_cle_tri_naturel,
+                    )
+                    lettre_av = _selectbox_optionnel("Niveau de coupure", lettres_av, key="av_lettre") if lettres_av else None
+                    if not lettres_av:
+                        courbes_av = sorted(
+                            {str(r.get("aval", {}).get("courbe")).strip() for r in pool_av_1b if r.get("aval", {}).get("courbe")},
+                            key=_cle_tri_naturel,
+                        )
+                        if len(courbes_av) == 1:
+                            courbe_av = courbes_av[0]
+                            st.selectbox("Courbe", options=[courbe_av], index=0, disabled=True, key="av_courbe_lock")
+                        elif len(courbes_av) >= 2:
+                            courbe_av = _selectbox_optionnel("Courbe", courbes_av, key="av_courbe")
+            else:
+                pool_av_1b = pool_av_1p
 
-        pool_av_2 = [r for r in pool_av_1b if decl_av is None or r.get("aval", {}).get("declencheur") == decl_av]
+            pool_av_2 = [
+                r for r in pool_av_1b
+                if (lettre_av is None or r.get("aval", {}).get("perf") == lettre_av)
+                and (courbe_av is None or str(r.get("aval", {}).get("courbe")).strip() == courbe_av)
+            ]
+        else:
+            if gamme_av_base is not None and (pole_av is not None or len(poles_av) < 2):
+                if marque_choisie == "Legrand":
+                    lettres_av = []
+                    lettre_av = None
+                    courbes_av = sorted(
+                        {str(r.get("aval", {}).get("courbe")).strip() for r in pool_av_1p if r.get("aval", {}).get("courbe")},
+                        key=_cle_tri_naturel,
+                    )
+                    courbe_av = _selectbox_optionnel("Courbe", courbes_av, key="av_courbe") if courbes_av else None
+                else:
+                    courbe_av = None
+                    lettres_av = sorted(
+                        {r.get("aval", {}).get("perf") for r in pool_av_1p if r.get("aval", {}).get("perf")},
+                        key=_cle_tri_naturel,
+                    )
+                    lettre_av = _selectbox_optionnel("Niveau de coupure", lettres_av, key="av_lettre")
+            else:
+                lettres_av = []
+                lettre_av = None
+                courbe_av = None
+
+            pool_av_1b = [
+                r
+                for r in pool_av_1
+                if (lettre_av is None or r.get("aval", {}).get("perf") == lettre_av)
+                and (courbe_av is None or str(r.get("aval", {}).get("courbe")).strip() == courbe_av)
+            ]
+
+            if lettre_av is not None or courbe_av is not None or (marque_choisie == "Legrand" and gamme_av_base is not None):
+                decls_av = sorted(_options_decl_aval_pertinentes(pool_av_1b), key=_cle_tri_naturel)
+                decl_av = _selectbox_optionnel("Déclencheur", decls_av, key="av_decl") if decls_av else None
+            else:
+                decl_av = None
+
+            pool_av_2 = [r for r in pool_av_1b if decl_av is None or r.get("aval", {}).get("declencheur") == decl_av]
 
         if lettre_av is not None or courbe_av is not None or (marque_choisie == "Legrand" and gamme_av_base is not None) or (decl_av is not None and not lettres_av):
             _pages_am = {r.get("page_catalogue") for r in pool_am_5 if r.get("page_catalogue")}
@@ -2443,21 +2556,66 @@ def main() -> None:
         if pdf_path is None:
             st.info(f"Aucun fichier PDF trouvé dans `pages_pdf/` pour la page **{page_sel}**.")
         else:
-            afficher_pdf = st.checkbox(
-                f"Afficher le PDF intégré ({pdf_path.name})",
-                value=False,
-                key="chk_afficher_pdf",
-            )
-            if afficher_pdf:
-                _afficher_pdf_integre(pdf_path)
-            else:
-                st.download_button(
-                    label=f"Ouvrir / télécharger {pdf_path.name}",
-                    data=pdf_path.read_bytes(),
-                    file_name=pdf_path.name,
-                    mime="application/pdf",
-                    key="btn_dl_pdf_rapide",
+            _paires_double_page = {
+                "Hager_142": ("Hager_142", "Hager_143"),
+                "Hager_143": ("Hager_142", "Hager_143"),
+                "Hager_144": ("Hager_144", "Hager_145"),
+                "Hager_145": ("Hager_144", "Hager_145"),
+                "Hager_146": ("Hager_146", "Hager_147"),
+                "Hager_147": ("Hager_146", "Hager_147"),
+            }
+            _paire = _paires_double_page.get(str(page_sel or "").strip())
+            _pdf_g = _trouver_pdf_page(_paire[0], "Hager") if _paire else None
+            _pdf_d = _trouver_pdf_page(_paire[1], "Hager") if _paire else None
+
+            if _pdf_g and _pdf_d:
+                afficher_pdf = st.checkbox(
+                    f"Afficher la double page intégrée ({_pdf_g.name} + {_pdf_d.name})",
+                    value=False,
+                    key="chk_afficher_pdf",
                 )
+                if afficher_pdf:
+                    col_g, col_d = st.columns(2)
+                    with col_g:
+                        st.caption(f"Page gauche : **{_pdf_g.name}**")
+                        _afficher_pdf_integre(_pdf_g)
+                    with col_d:
+                        st.caption(f"Page droite : **{_pdf_d.name}**")
+                        _afficher_pdf_integre(_pdf_d)
+                else:
+                    c_dl1, c_dl2 = st.columns(2)
+                    with c_dl1:
+                        st.download_button(
+                            label=f"Ouvrir / télécharger {_pdf_g.name}",
+                            data=_pdf_g.read_bytes(),
+                            file_name=_pdf_g.name,
+                            mime="application/pdf",
+                            key="btn_dl_pdf_g",
+                        )
+                    with c_dl2:
+                        st.download_button(
+                            label=f"Ouvrir / télécharger {_pdf_d.name}",
+                            data=_pdf_d.read_bytes(),
+                            file_name=_pdf_d.name,
+                            mime="application/pdf",
+                            key="btn_dl_pdf_d",
+                        )
+            else:
+                afficher_pdf = st.checkbox(
+                    f"Afficher le PDF intégré ({pdf_path.name})",
+                    value=False,
+                    key="chk_afficher_pdf",
+                )
+                if afficher_pdf:
+                    _afficher_pdf_integre(pdf_path)
+                else:
+                    st.download_button(
+                        label=f"Ouvrir / télécharger {pdf_path.name}",
+                        data=pdf_path.read_bytes(),
+                        file_name=pdf_path.name,
+                        mime="application/pdf",
+                        key="btn_dl_pdf_rapide",
+                    )
 
 
 if __name__ == "__main__":
