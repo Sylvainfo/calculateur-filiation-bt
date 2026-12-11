@@ -2266,7 +2266,7 @@ def main() -> None:
 
             pool_av_1b = [
                 r
-                for r in pool_av_1
+                for r in pool_av_1p
                 if (lettre_av is None or r.get("aval", {}).get("perf") == lettre_av)
                 and (courbe_av is None or str(r.get("aval", {}).get("courbe")).strip() == courbe_av)
             ]
@@ -2279,7 +2279,7 @@ def main() -> None:
 
             pool_av_2 = [r for r in pool_av_1b if decl_av is None or r.get("aval", {}).get("declencheur") == decl_av]
 
-        if lettre_av is not None or courbe_av is not None or (marque_choisie == "Legrand" and gamme_av_base is not None) or (decl_av is not None and not lettres_av):
+        if lettre_av is not None or courbe_av is not None or (marque_choisie == "Legrand" and gamme_av_base is not None) or (decl_av is not None and not lettres_av) or (marque_choisie == "ABB" and gamme_av_base is not None and not lettres_av and not any(r.get("aval", {}).get("courbe") for r in pool_av_2)):
             _pages_am = {r.get("page_catalogue") for r in pool_am_5 if r.get("page_catalogue")}
             _pool_tranches = (
                 [r for r in pool_av_2 if r.get("page_catalogue") in _pages_am] or pool_av_2
