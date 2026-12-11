@@ -1179,7 +1179,8 @@ def _executer_verification_3_niveaux(regles_marque: list, tension_defaut: str, i
         l1, l2, l3 = st.columns(3, gap="medium")
         with l1:
             if True:
-                troncon_01 = _saisie_troncon("Liaison Transfo → TGBT", "n3_c01", def_len=5.0, def_sec=240.0, def_mat="Cu", def_par=1)
+                _lbl_c01 = "Liaison Point de livraison → Source" if type_source == "Tarif à puissance surveillée" else "Liaison Transfo → TGBT"
+                troncon_01 = _saisie_troncon(_lbl_c01, "n3_c01", def_len=5.0, def_sec=240.0, def_mat="Cu", def_par=1)
             else:
                 troncon_01 = {"long_m": 0.0, "sec_mm2": 240.0, "mat": "Cu", "para": 1, "neutre_reduit": False, "sec_n_mm2": 240.0}
                 st.caption("Pas de liaison Transfo → TGBT")
