@@ -1876,7 +1876,7 @@ def main() -> None:
 
     # === BARRE LATÉRALE COCKPIT (Paramètres + Amont + Aval) ===
     with st.sidebar:
-        st.caption("Vers. 1.0")
+        st.caption("Version 1.0")
         st.markdown('<div class="cockpit-sec-title">0. Paramètres installation</div>', unsafe_allow_html=True)
 
         marques_dispo = sorted({r.get('fabricant') for r in regles if r.get('fabricant')}, key=_cle_tri_naturel)
