@@ -1964,6 +1964,7 @@ def main() -> None:
 
     # === ZONE PRINCIPALE : EN-TÊTE ===
     st.title("Calculateur de Filiation BT — Pouvoir de Coupure Renforcé")
+    st.caption("Vers. 1.0")
 
     if not regles:
         st.info(
